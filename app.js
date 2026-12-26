@@ -84,7 +84,7 @@
     if (!reports.length) $('empty').hidden = true;
     $('empty').hidden = true;
 
-    if (!state.activeReport || !reports.some(function (r) { return r.key === state.activeReport; })) {
+    if (state.activeReport !== '__admin' && (!state.activeReport || !reports.some(function (r) { return r.key === state.activeReport; }))) {
       state.activeReport = reports[0].key;
     }
 
