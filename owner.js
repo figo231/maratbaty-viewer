@@ -154,8 +154,14 @@
     wire();
     labelize();
     mountSheet();
-    if (state.tab === 'attendance' && state.att === null && state.attLoading !== true) { state.attLoading = true; loadAtt().then(function(){ state.attLoading = false; }); }
-    if (state.tab === 'transactions' && state.tx === null && state.txLoading !== true) { state.txLoading = true; loadTx().then(function(){ state.txLoading = false; }); }
+    if (state.tab === 'attendance' && state.att === null && state.attLoading !== true) {
+      state.attLoading = true;
+      setTimeout(function () { loadAtt().then(function () { state.attLoading = false; }); }, 400);
+    }
+    if (state.tab === 'transactions' && state.tx === null && state.txLoading !== true) {
+      state.txLoading = true;
+      setTimeout(function () { loadTx().then(function () { state.txLoading = false; }); }, 400);
+    }
     if (state.msg) setMsg(state.msg);
   }
 
@@ -364,7 +370,15 @@
     render();
     return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month })
       .then(function (rows) { state.tx = rows || []; render(); })
-      .catch(function (e) { state.tx = []; render(); handleErr(e, 'مش قادر أجيب الحركات (' + String((e && (e.code || e.message)) || e).slice(0, 80) + ')'); });
+      .catch(function (e) {
+        return new Promise(function (res) { setTimeout(res, 1200); }).then(function () {
+          return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month });
+        }).then(function (rows) { state.tx = rows || []; render(); })
+          .catch(function (e2) {
+            state.tx = []; render();
+            handleErr(e2, 'مش قادر أجيب الحركات (' + String((e2 && (e2.code || e2.message)) || e2).slice(0, 80) + ')');
+          });
+      });
   }
 
   function renderTx() {
@@ -436,7 +450,15 @@
     render();
     return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch })
       .then(function (rows) { state.att = rows || []; render(); })
-      .catch(function (e) { state.att = []; render(); handleErr(e, 'مش قادر أجيب الحضور (' + String((e && (e.code || e.message)) || e).slice(0, 80) + ')'); });
+      .catch(function (e) {
+        return new Promise(function (res) { setTimeout(res, 1200); }).then(function () {
+          return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch });
+        }).then(function (rows) { state.att = rows || []; render(); })
+          .catch(function (e2) {
+            state.att = []; render();
+            handleErr(e2, 'مش قادر أجيب الحضور (' + String((e2 && (e2.code || e2.message)) || e2).slice(0, 80) + ')');
+          });
+      });
   }
 
   function renderAttendance() {
