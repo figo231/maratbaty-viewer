@@ -883,6 +883,28 @@
       .catch(function (e) { handleErr(e, 'مش قادر أرجّع — جرب تاني'); });
   }
 
+  var pollTimer = null;
+  function startPoll() {
+    if (pollTimer) clearInterval(pollTimer);
+    rpc('manager_revision', { p_token: state.token }).then(function (rev) { state.rev = String(rev); }).catch(function () {});
+    pollTimer = setInterval(function () {
+      if (!state.token) return;
+      rpc('manager_revision', { p_token: state.token }).then(function (rev) {
+        if (String(rev) !== String(state.rev)) {
+          state.rev = String(rev);
+          load();
+        }
+      }).catch(function (e) {
+        var c = String(e && e.code || '');
+        if (c.indexOf('bad_session') >= 0) {
+          sessionStorage.removeItem(TOKEN_KEY);
+          state.token = null;
+          showLogin('الجلسة انتهت، ادخل تاني.');
+        }
+      });
+    }, 20000);
+  }
+
   $('login-form').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var btn = $('login-btn');
@@ -893,6 +915,7 @@
         state.token = res.token;
         sessionStorage.setItem(TOKEN_KEY, res.token);
         showMain();
+        startPoll();
         return load();
       })
       .catch(function (e) {
@@ -916,6 +939,7 @@
   if (saved) {
     state.token = saved;
     showMain();
+    startPoll();
     load();
   } else {
     showLogin('');
