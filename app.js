@@ -106,8 +106,7 @@
       ab.textContent = 'الإدارة';
       ab.setAttribute('aria-selected', String(state.activeReport === '__admin'));
       ab.addEventListener('click', function () {
-        state.activeReport = '__admin';
-        render(state.data);
+        window.location.href = 'owner.html';
       });
       tabs.appendChild(ab);
     }
