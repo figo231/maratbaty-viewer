@@ -1,7 +1,10 @@
 (function () {
   var cfg = window.MARATBATY_CONFIG || {};
   var TOKEN_KEY = 'maratbaty.owner.token';
-  var state = { token: null, rows: null, form: null, branches: [], reportKeys: [], backups: null };
+  var state = {
+    token: null, tab: 'users', rows: null, form: null, branches: [],
+    backups: null, employees: null, empForm: null, empQuery: '', msg: ''
+  };
   function $(id) { return document.getElementById(id); }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
@@ -39,11 +42,36 @@
   }
   function showMain() { $('login').hidden = true; $('main').hidden = false; }
 
-  function msg(t, bad) {
+  function setMsg(t, bad) {
+    state.msg = t || '';
     var el = $('oMsg');
     if (!el) return;
-    el.textContent = t || '';
+    el.textContent = state.msg;
     el.className = bad ? 'err' : 'ok';
+  }
+
+  function load() {
+    var jobs = [
+      rpc('owner_managers', { p_session: state.token }),
+      rpc('owner_backups', { p_session: state.token }),
+      rpc('owner_employees', { p_session: state.token })
+    ];
+    if (!state.branches.length) jobs.push(loadBranches());
+    return Promise.all(jobs).then(function (r) {
+      state.rows = r[0] || [];
+      state.backups = r[1] || [];
+      state.employees = r[2] || [];
+      render();
+    }).catch(function (e) {
+      var c = String(e.code || '');
+      if (c.indexOf('bad_session') >= 0) {
+        sessionStorage.removeItem(TOKEN_KEY); state.token = null; showLogin('الجلسة انتهت، ادخل تاني.');
+      } else if (c.indexOf('not_owner') >= 0) {
+        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">الحساب ده مش مالك — الشاشة دي للمالك بس.</p></div>';
+      } else {
+        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">مش قادر أجيب البيانات — جرب تحديث.</p></div>';
+      }
+    });
   }
 
   function loadBranches() {
@@ -53,36 +81,21 @@
     }).catch(function () {});
   }
 
-  function load() {
-    $('screen').innerHTML = '<div class="block"><p class="muted" style="padding:12px 16px">بيحمّل…</p></div>';
-    var jobs = [rpc('owner_managers', { p_session: state.token }), rpc('owner_backups', { p_session: state.token })];
-    if (!state.branches.length) jobs.push(loadBranches());
-    return Promise.all(jobs).then(function (r) {
-      state.rows = r[0] || [];
-      state.backups = r[1] || [];
-      render();
-    }).catch(function (e) {
-      var c = String(e.code || '');
-      if (c.indexOf('bad_session') >= 0) {
-        sessionStorage.removeItem(TOKEN_KEY); state.token = null; showLogin('الجلسة انتهت، ادخل تاني.');
-      } else if (c.indexOf('not_owner') >= 0) {
-        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">الحساب ده مش مالك — شاشة الإدارة للمالك بس.</p></div>';
-      } else {
-        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">مش قادر أجيب اليوزرات — جرب تحديث.</p></div>';
-      }
-    });
-  }
-
-  function branchesFor(rows) {
-    var seen = {};
-    (state.branches || []).forEach(function (b) { seen[b] = 1; });
-    (rows || []).forEach(function (r) { (r.branches || []).forEach(function (b) { seen[b] = 1; }); });
-    return Object.keys(seen);
+  function tabBtn(key, label) {
+    return '<button class="tab" data-tab="' + key + '" aria-selected="' + (state.tab === key) + '">' + label + '</button>';
   }
 
   function render() {
+    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
+    var body = state.tab === 'employees' ? renderEmployees() : (state.tab === 'backups' ? renderBackups() : renderUsers());
+    $('screen').innerHTML = nav + body;
+    wire();
+    if (state.msg) setMsg(state.msg);
+  }
+
+  /* ---------- users ---------- */
+  function renderUsers() {
     var rows = state.rows || [];
-    var branchList = branchesFor(rows);
     var h = '<div class="block"><h3>اليوزرات (' + rows.length + ')</h3><div class="tablewrap"><table><thead><tr>' +
       '<th>المستخدم</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>التقارير</th><th>الحالة</th><th>آخر دخول</th><th></th>' +
       '</tr></thead><tbody>' +
@@ -118,7 +131,7 @@
         '<label class="adm-check"><input type="checkbox" id="oA"' + (f.active !== false ? ' checked' : '') + '> مفعّل</label>' +
         '</div>';
       h += '<p class="tiny muted" style="margin:12px 16px 4px">الفروع المسموحة — من غير اختيار = كل الفروع</p><div class="chips">' +
-        branchList.map(function (b) {
+        (state.branches || []).map(function (b) {
           var on = (f.branches || []).indexOf(b) >= 0;
           return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="oB" value="' + esc(b) + '"' + (on ? ' checked' : '') + '> ' + esc(b) + '</label>';
         }).join('') + '</div>';
@@ -134,9 +147,82 @@
         '<span id="oMsg" class="muted"></span></div>';
     }
     h += '</div>';
+    return h;
+  }
 
+  /* ---------- employees ---------- */
+  function money(v) {
+    var n = Number(v) || 0;
+    return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+
+  function renderEmployees() {
+    var list = (state.employees || []).filter(function (e) {
+      if (!state.empQuery) return true;
+      var q = state.empQuery.trim();
+      var emp = e.emp || {};
+      return (emp.name || '').indexOf(q) >= 0 || (emp.job || '').indexOf(q) >= 0 || (emp.branch || '').indexOf(q) >= 0;
+    });
+
+    var h = '<div class="block"><h3>الموظفين (' + (state.employees || []).length + ')</h3>' +
+      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
+      '<input id="empQ" placeholder="دور على اسم أو وظيفة أو فرع" value="' + esc(state.empQuery) + '" style="flex:1;min-width:200px;padding:9px 10px;border:1px solid #e2e8ef;border-radius:9px;font:inherit">' +
+      '<button id="empNew">+ موظف جديد</button></div>' +
+      '<div class="tablewrap"><table><thead><tr>' +
+      '<th>الموظف</th><th>الوظيفة</th><th>الفرع</th><th>الأجر</th><th>الوردية</th><th>الحالة</th><th></th>' +
+      '</tr></thead><tbody>' +
+      (list.length ? list.map(function (e) {
+        var m = e.emp || {};
+        var wage = (m.wageType === 'daily') ? (money(m.dailyRate) + ' يومية') : (money(m.basic) + ' أساسي');
+        return '<tr><td><b>' + esc(m.name || '') + '</b>' + (m.phone ? '<div class="tiny muted">' + esc(m.phone) + '</div>' : '') + '</td>' +
+          '<td class="tiny">' + esc(m.job || '') + '</td>' +
+          '<td class="tiny">' + esc(m.branch || '') + '</td>' +
+          '<td class="tiny">' + esc(wage) + '</td>' +
+          '<td class="tiny">' + esc(m.shift || '') + '</td>' +
+          '<td class="tiny">' + (m.active === false
+            ? '<span style="display:inline-block;background:#fdeceb;color:#b3261e;border-radius:999px;padding:2px 10px;font-weight:700">موقوف</span>'
+            : '<span style="display:inline-block;background:#e8f2ed;color:#0b563f;border-radius:999px;padding:2px 10px;font-weight:700">شغّال</span>') + '</td>' +
+          '<td><button class="ghost" data-emp="' + esc(e.id) + '">تعديل</button></td></tr>';
+      }).join('') : '<tr><td colspan="7" class="muted">مفيش موظفين مطابقين</td></tr>') +
+      '</tbody></table></div></div>';
+
+    var f = state.empForm;
+    h += '<div class="block" id="empFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل: ' + esc(f.name || '') : 'موظف جديد') + '</h3>';
+    if (f) {
+      h += '<div class="adm-form">' +
+        '<label>الاسم *<input id="eName" value="' + esc(f.name || '') + '"></label>' +
+        '<label>الوظيفة<input id="eJob" value="' + esc(f.job || '') + '"></label>' +
+        '<label>الفرع<select id="eBranch">' +
+          ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
+            return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
+          })).join('') + '</select></label>' +
+        '<label>نوع الأجر<select id="eWage">' +
+          '<option value="monthly"' + ((f.wageType || 'monthly') !== 'daily' ? ' selected' : '') + '>شهري (أساسي)</option>' +
+          '<option value="daily"' + (f.wageType === 'daily' ? ' selected' : '') + '>يومية</option></select></label>' +
+        '<label>الأساسي الشهري<input id="eBasic" type="number" step="0.01" value="' + esc(f.basic || 0) + '"></label>' +
+        '<label>أجر اليوم<input id="eDaily" type="number" step="0.01" value="' + esc(f.dailyRate || 0) + '"></label>' +
+        '<label>الوردية<input id="eShift" value="' + esc(f.shift || '') + '"></label>' +
+        '<label>التليفون<input id="ePhone" value="' + esc(f.phone || '') + '"></label>' +
+        '<label>تاريخ التعيين<input id="eHire" type="date" value="' + esc(f.hireDate || '') + '"></label>' +
+        '<label>آخر يوم<input id="eLast" type="date" value="' + esc(f.lastDay || '') + '"></label>' +
+        '<label class="adm-check"><input type="checkbox" id="eActive"' + (f.active !== false ? ' checked' : '') + '> شغّال</label>' +
+        '</div>' +
+        '<label style="display:block;padding:0 16px"><span class="tiny muted">ملاحظات</span>' +
+        '<input id="eNotes" value="' + esc(f.notes || '') + '" style="width:100%;margin-top:6px;padding:9px 10px;border:1px solid #e2e8ef;border-radius:9px;font:inherit"></label>' +
+        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
+        '<button id="eSave">حفظ الموظف</button>' +
+        '<button id="eCancel" class="ghost">إلغاء</button>' +
+        (f.id ? '<button id="eDel" class="ghost danger">حذف الموظف</button>' : '') +
+        '<span id="oMsg" class="muted"></span></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  /* ---------- backups ---------- */
+  function renderBackups() {
     var bk = state.backups;
-    h += '<div class="block"><h3>النسخ الاحتياطية</h3>' +
+    return '<div class="block"><h3>النسخ الاحتياطية</h3>' +
       '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' +
       (bk === null ? '<tr><td colspan="5" class="muted">بيحمّل…</td></tr>' :
         (bk.length ? bk.map(function (b) {
@@ -149,13 +235,20 @@
         }).join('') : '<tr><td colspan="5" class="muted">مفيش نسخ لسه</td></tr>')) +
       '</tbody></table></div>' +
       '<p style="margin:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
-      '<button id="oBackup">+ نسخة دلوقتي</button><span id="oBMsg" class="muted"></span></p></div>';
+      '<button id="oBackup">+ نسخة دلوقتي</button><span id="oMsg" class="muted"></span></p></div>';
+  }
 
-    $('screen').innerHTML = h;
+  /* ---------- wiring ---------- */
+  function wire() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
+      b.addEventListener('click', function () {
+        state.tab = b.getAttribute('data-tab');
+        state.msg = '';
+        render();
+      });
+    });
 
-    $('who').textContent = '';
-    var nb = $('oNew');
-    if (nb) nb.addEventListener('click', function () {
+    if ($('oNew')) $('oNew').addEventListener('click', function () {
       state.form = { username: '', display_name: '', role: 'viewer', branches: [], reports: [], active: true };
       render();
     });
@@ -171,8 +264,41 @@
       });
     });
     if ($('oCancel')) $('oCancel').addEventListener('click', function () { state.form = null; render(); });
-    if ($('oSave')) $('oSave').addEventListener('click', save);
-    if ($('oDel')) $('oDel').addEventListener('click', del);
+    if ($('oSave')) $('oSave').addEventListener('click', saveUser);
+    if ($('oDel')) $('oDel').addEventListener('click', delUser);
+
+    if ($('empQ')) {
+      $('empQ').addEventListener('input', function () {
+        state.empQuery = $('empQ').value;
+        var v = state.empQuery;
+        render();
+        var q = $('empQ');
+        if (q) { q.focus(); q.value = v; q.setSelectionRange(v.length, v.length); }
+      });
+    }
+    if ($('empNew')) $('empNew').addEventListener('click', function () {
+      state.empForm = { id: '', name: '', job: '', branch: (state.branches || [])[0] || '', wageType: 'monthly', basic: 0, dailyRate: 0, shift: '', phone: '', hireDate: '', lastDay: '', notes: '', active: true };
+      render();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-emp');
+        var row = (state.employees || []).filter(function (e) { return e.id === id; })[0];
+        if (!row) return;
+        var m = row.emp || {};
+        state.empForm = {
+          id: id, name: m.name || '', job: m.job || '', branch: m.branch || '',
+          wageType: m.wageType || 'monthly', basic: m.basic || 0, dailyRate: m.dailyRate || 0,
+          shift: m.shift || '', phone: m.phone || '', hireDate: m.hireDate || '',
+          lastDay: m.lastDay || '', notes: m.notes || '', active: m.active !== false
+        };
+        render();
+      });
+    });
+    if ($('eCancel')) $('eCancel').addEventListener('click', function () { state.empForm = null; render(); });
+    if ($('eSave')) $('eSave').addEventListener('click', saveEmp);
+    if ($('eDel')) $('eDel').addEventListener('click', delEmp);
+
     if ($('oBackup')) $('oBackup').addEventListener('click', doBackup);
     Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) {
       b.addEventListener('click', function () { doRestore(b.getAttribute('data-restore')); });
@@ -183,62 +309,99 @@
     return Array.prototype.map.call(document.querySelectorAll(sel + ':checked'), function (i) { return i.value; });
   }
 
-  function save() {
+  function saveUser() {
     var f = state.form;
     if (!f) return;
     var u = f.username || ($('oU').value || '').trim().toLowerCase();
-    if (!u) { msg('اكتب اسم المستخدم', true); return; }
+    if (!u) { setMsg('اكتب اسم المستخدم', true); return; }
     $('oSave').disabled = true;
-    msg('بيحفظ…');
+    setMsg('بيحفظ…');
     rpc('owner_manager_upsert', {
       p_session: state.token, p_username: u,
       p_password: $('oP').value || null,
       p_display_name: $('oD').value.trim(),
       p_branches: pick('.oB'), p_reports: pick('.oRp'),
       p_active: $('oA').checked, p_role: $('oR').value
-    }).then(function () {
-      state.form = null;
-      return load();
-    }).catch(function (e) {
-      $('oSave').disabled = false;
-      var c = String(e.code || '');
-      if (c.indexOf('password_required') >= 0) msg('لازم تحط كلمة سر لليوزر الجديد', true);
-      else if (c.indexOf('bad_username') >= 0) msg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true);
-      else if (c.indexOf('not_owner') >= 0) msg('الحساب ده مش مالك.', true);
-      else msg('مش قادر أحفظ — جرب تاني', true);
-    });
+    }).then(function () { state.form = null; state.msg = ''; return load(); })
+      .catch(function (e) {
+        $('oSave').disabled = false;
+        var c = String(e.code || '');
+        if (c.indexOf('password_required') >= 0) setMsg('لازم تحط كلمة سر لليوزر الجديد', true);
+        else if (c.indexOf('bad_username') >= 0) setMsg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true);
+        else if (c.indexOf('not_owner') >= 0) setMsg('الحساب ده مش مالك.', true);
+        else setMsg('مش قادر أحفظ — جرب تاني', true);
+      });
+  }
+
+  function delUser() {
+    var f = state.form;
+    if (!f || !f.username) return;
+    if (!window.confirm('تحذف اليوزر "' + f.username + '"؟ مش هيقدر يدخل تاني.')) return;
+    setMsg('بيحذف…');
+    rpc('owner_manager_delete', { p_session: state.token, p_username: f.username })
+      .then(function () { state.form = null; state.msg = ''; return load(); })
+      .catch(function (e) {
+        var c = String(e.code || '');
+        setMsg(c.indexOf('cannot_delete_self') >= 0 ? 'مش تقدر تحذف حسابك أنت' : 'مش قادر أحذف — جرب تاني', true);
+      });
+  }
+
+  function saveEmp() {
+    var f = state.empForm;
+    if (!f) return;
+    var name = ($('eName').value || '').trim();
+    if (!name) { setMsg('اسم الموظف مطلوب', true); return; }
+    var body = {
+      id: f.id || '',
+      name: name,
+      job: ($('eJob').value || '').trim(),
+      branch: $('eBranch').value || '',
+      wageType: $('eWage').value,
+      basic: $('eBasic').value || 0,
+      dailyRate: $('eDaily').value || 0,
+      shift: ($('eShift').value || '').trim(),
+      phone: ($('ePhone').value || '').trim(),
+      hireDate: $('eHire').value || '',
+      lastDay: $('eLast').value || '',
+      notes: ($('eNotes').value || '').trim(),
+      active: $('eActive').checked
+    };
+    $('eSave').disabled = true;
+    setMsg('بيحفظ…');
+    rpc('owner_employee_save', { p_session: state.token, p_employee: body })
+      .then(function () { state.empForm = null; state.msg = 'اتحفظ — هيظهر في البرنامج في ثواني'; return load(); })
+      .catch(function (e) {
+        $('eSave').disabled = false;
+        var c = String(e.code || '');
+        if (c.indexOf('name_required') >= 0) setMsg('اسم الموظف مطلوب', true);
+        else if (c.indexOf('not_owner') >= 0) setMsg('الحساب ده مش مالك.', true);
+        else setMsg('مش قادر أحفظ — جرب تاني', true);
+      });
+  }
+
+  function delEmp() {
+    var f = state.empForm;
+    if (!f || !f.id) return;
+    if (!window.confirm('تحذف الموظف "' + (f.name || '') + '"؟ هيتمسح من البرنامج كمان. (ينفع ترجّعه من النسخة الاحتياطية)')) return;
+    setMsg('بيحذف…');
+    rpc('owner_employee_delete', { p_session: state.token, p_id: f.id })
+      .then(function () { state.empForm = null; state.msg = 'اتمسح'; return load(); })
+      .catch(function () { setMsg('مش قادر أحذف — جرب تاني', true); });
   }
 
   function doBackup() {
-    var el = $('oBMsg');
-    if (el) el.textContent = 'بيعمل نسخة…';
+    setMsg('بيعمل نسخة…');
     rpc('owner_backup', { p_session: state.token, p_note: 'نسخة من شاشة الإدارة' })
-      .then(function () { return load(); })
-      .then(function () { var e2 = $('oBMsg'); if (e2) e2.textContent = 'اتعملت نسخة'; })
-      .catch(function () { var e3 = $('oBMsg'); if (e3) e3.textContent = 'مش قادر أعمل نسخة — جرب تاني'; });
+      .then(function () { state.msg = 'اتعملت نسخة'; return load(); })
+      .catch(function () { setMsg('مش قادر أعمل نسخة — جرب تاني', true); });
   }
 
   function doRestore(id) {
     if (!window.confirm('ترجّع البيانات لنسخة #' + id + '؟ اللي موجود دلوقتي بيتحفظ كنسخة قبله.')) return;
-    var el = $('oBMsg');
-    if (el) el.textContent = 'بيرجّع…';
+    setMsg('بيرجّع…');
     rpc('owner_restore', { p_session: state.token, p_backup_id: Number(id) })
-      .then(function () { return load(); })
-      .then(function () { var e2 = $('oBMsg'); if (e2) e2.textContent = 'رجعت النسخة'; })
-      .catch(function () { var e3 = $('oBMsg'); if (e3) e3.textContent = 'مش قادر أرجّع — جرب تاني'; });
-  }
-
-  function del() {
-    var f = state.form;
-    if (!f || !f.username) return;
-    if (!window.confirm('تحذف اليوزر "' + f.username + '"؟ مش هيقدر يدخل تاني.')) return;
-    msg('بيحذف…');
-    rpc('owner_manager_delete', { p_session: state.token, p_username: f.username })
-      .then(function () { state.form = null; return load(); })
-      .catch(function (e) {
-        var c = String(e.code || '');
-        msg(c.indexOf('cannot_delete_self') >= 0 ? 'مش تقدر تحذف حسابك أنت' : 'مش قادر أحذف — جرب تاني', true);
-      });
+      .then(function () { state.msg = 'رجعت النسخة'; return load(); })
+      .catch(function () { setMsg('مش قادر أرجّع — جرب تاني', true); });
   }
 
   $('login-form').addEventListener('submit', function (ev) {
@@ -249,7 +412,7 @@
     rpc('manager_login', { p_username: $('username').value.trim(), p_password: $('password').value })
       .then(function (res) {
         if ((res.role || 'viewer') !== 'owner') {
-          $('login-msg').textContent = 'الحساب ده مش مالك — شاشة الإدارة للمالك بس.';
+          $('login-msg').textContent = 'الحساب ده مش مالك — الشاشة دي للمالك بس.';
           return;
         }
         state.token = res.token;
@@ -266,10 +429,10 @@
       .then(function () { btn.disabled = false; });
   });
 
-  $('refresh').addEventListener('click', function () { load(); });
+  $('refresh').addEventListener('click', function () { state.msg = ''; load(); });
   $('logout').addEventListener('click', function () {
     sessionStorage.removeItem(TOKEN_KEY);
-    state.token = null; state.rows = null; state.form = null;
+    state.token = null; state.rows = null; state.form = null; state.employees = null; state.backups = null;
     showLogin('');
   });
 
