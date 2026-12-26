@@ -122,6 +122,14 @@
   }
 
   function render() {
+    if (!state.attF) {
+      var d0 = new Date();
+      var pz = function (n) { return String(n).padStart(2, '0'); };
+      state.attF = { from: d0.getFullYear() + '-' + pz(d0.getMonth() + 1) + '-01',
+                     to: d0.getFullYear() + '-' + pz(d0.getMonth() + 1) + '-' + pz(d0.getDate()), branch: '' };
+    }
+    if (!state.txF) state.txF = { month: thisMonth(), type: '' };
+
     var defs = [['users', 'اليوزرات', 'managers'], ['employees', 'الموظفين', 'employees'], ['attendance', 'الحضور', 'attendance'], ['transactions', 'الحركات', 'transactions'], ['payroll', 'المرتبات', 'payroll'], ['receipts', 'الاستلام', 'receipts'], ['batches', 'الدفعات', 'batches'], ['backups', 'النسخ الاحتياطية', 'backups']];
     var vis = defs.filter(function (d) { return can(d[2], 'view'); });
     if (!vis.length) {
@@ -143,6 +151,8 @@
     wire();
     labelize();
     mountSheet();
+    if (state.tab === 'attendance' && state.att === null && state.attLoading !== true) { state.attLoading = true; loadAtt().then(function(){ state.attLoading = false; }); }
+    if (state.tab === 'transactions' && state.tx === null && state.txLoading !== true) { state.txLoading = true; loadTx().then(function(){ state.txLoading = false; }); }
     if (state.msg) setMsg(state.msg);
   }
 
