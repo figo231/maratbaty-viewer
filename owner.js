@@ -907,11 +907,12 @@
   $('refresh').addEventListener('click', function () { state.msg = ''; load(); });
   $('logout').addEventListener('click', function () {
     sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem('maratbaty.token');
     state.token = null; state.rows = null; state.form = null; state.employees = null; state.backups = null;
     showLogin('');
   });
 
-  var saved = sessionStorage.getItem(TOKEN_KEY);
+  var saved = sessionStorage.getItem(TOKEN_KEY) || sessionStorage.getItem('maratbaty.token');
   if (saved) {
     state.token = saved;
     showMain();
