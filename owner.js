@@ -113,6 +113,7 @@
     else body = renderUsers();
     $('screen').innerHTML = nav + body;
     wire();
+    mountSheet();
     if (state.msg) setMsg(state.msg);
   }
 
@@ -191,7 +192,7 @@
       '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
       '<input id="empQ" placeholder="دور على اسم أو وظيفة أو فرع" value="' + esc(state.empQuery) + '" style="flex:1;min-width:200px;padding:9px 10px;border:1px solid #e2e8ef;border-radius:9px;font:inherit">' +
       '<button id="empNew">+ موظف جديد</button></div>' +
-      '<div class="tablewrap"><table><thead><tr>' +
+      '<div class="tablewrap cards"><table><thead><tr>' +
       '<th>الموظف</th><th>الوظيفة</th><th>الفرع</th><th>الأجر</th><th>الوردية</th><th>الحالة</th><th></th>' +
       '</tr></thead><tbody>' +
       (list.length ? list.map(function (e) {
@@ -333,7 +334,7 @@
       '<button id="txNew">+ حركة جديدة</button>' +
       '<span class="tiny muted">الإجمالي: ' + money(total) + '</span>' +
       '<span id="oMsg" class="muted"></span></div>' +
-      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>الفرع</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
+      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>الفرع</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
       (state.tx === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
         (list.length ? list.map(function (t) {
           var m = t.tx || {};
@@ -348,7 +349,7 @@
       '</tbody></table></div></div>';
 
     var f = state.txForm;
-    h += '<div class="block"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حركة' : 'حركة جديدة') + '</h3>';
+    h += '<div class="block" id="txFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حركة' : 'حركة جديدة') + '</h3>';
     if (f) {
       h += '<div class="adm-form">' +
         '<label>الموظف<select id="txEmp">' + (state.employees || []).map(function (e) {
@@ -401,7 +402,7 @@
       }).join('') + '</select></label>' +
       '<button id="attNew">+ تسجيل حضور</button>' +
       '<span id="oMsg" class="muted"></span></div>' +
-      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
+      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
       (state.att === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
         (list.length ? list.slice(0, 400).map(function (a) {
           var m = a.att || {};
@@ -416,7 +417,7 @@
       '</tbody></table></div></div>';
 
     var f = state.attForm;
-    h += '<div class="block"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حضور' : 'تسجيل حضور') + '</h3>';
+    h += '<div class="block" id="atFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حضور' : 'تسجيل حضور') + '</h3>';
     if (f) {
       h += '<div class="adm-form">' +
         '<label>الموظف<select id="atEmp">' + (state.employees || []).map(function (e) {
@@ -439,6 +440,78 @@
     }
     h += '</div>';
     return h;
+  }
+
+
+  var SHEET_CSS = '.sheet-overlay{position:fixed;inset:0;background:rgba(16,32,48,.45);display:flex;align-items:flex-end;justify-content:center;z-index:60;overflow:auto}' +
+    '.sheet-box{background:#fff;width:100%;max-width:760px;border-radius:16px 16px 0 0;max-height:92vh;overflow:auto;-webkit-overflow-scrolling:touch}' +
+    '.sheet-box .block{border:0;border-radius:0;box-shadow:none}' +
+    '.sheet-close{position:sticky;top:0;display:flex;justify-content:flex-end;padding:8px 12px;background:#fff;border-bottom:1px solid #e2e8ef;z-index:2}' +
+    '.sheet-close button{border:1px solid #e2e8ef;background:#fff;border-radius:9px;padding:7px 12px;font:inherit;cursor:pointer}' +
+    '@media(min-width:700px){.sheet-overlay{align-items:center}.sheet-box{border-radius:16px;max-height:88vh}}' +
+    '@media(max-width:640px){' +
+      'html,body{overflow-x:hidden}' +
+      '#app{max-width:100%;padding:10px}' +
+      '.tabs{overflow-x:auto;flex-wrap:nowrap;min-width:0}' +
+      '.block{max-width:100%}' +
+      '.tablewrap{overflow-x:auto;max-width:100%}' +
+      '.tablewrap.cards table{display:block}' +
+      '.tablewrap.cards thead{display:none}' +
+      '.tablewrap.cards tbody{display:block}' +
+      '.tablewrap.cards tr{display:block;border-bottom:1px solid #e2e8ef;padding:10px 12px}' +
+      '.tablewrap.cards td{display:block;border:0;padding:3px 0;white-space:normal;text-align:right}' +
+      '.tablewrap.cards td:last-child{padding-top:8px}' +
+      '.adm-form{padding:0 12px}' +
+      '.sheet-box{padding-bottom:env(safe-area-inset-bottom)}' +
+    '}';
+
+  function ensureCss() {
+    if (document.getElementById('sheetCss')) return;
+    var st = document.createElement('style');
+    st.id = 'sheetCss';
+    st.textContent = SHEET_CSS;
+    document.head.appendChild(st);
+  }
+
+  function closeSheet() {
+    var o = document.querySelector('.sheet-overlay');
+    if (o) o.parentNode.removeChild(o);
+    state.form = null;
+    state.empForm = null;
+    state.txForm = null;
+    state.attForm = null;
+    state.msg = '';
+    render();
+  }
+
+  function mountSheet() {
+    ensureCss();
+    var old = document.querySelector('.sheet-overlay');
+    if (old) old.parentNode.removeChild(old);
+    var id = null;
+    if (state.form) id = 'oFormBlock';
+    else if (state.empForm) id = 'empFormBlock';
+    else if (state.txForm) id = 'txFormBlock';
+    else if (state.attForm) id = 'atFormBlock';
+    if (!id) return;
+    var el = document.getElementById(id);
+    if (!el) return;
+    var overlay = document.createElement('div');
+    overlay.className = 'sheet-overlay';
+    var box = document.createElement('div');
+    box.className = 'sheet-box';
+    var bar = document.createElement('div');
+    bar.className = 'sheet-close';
+    var btn = document.createElement('button');
+    btn.textContent = 'إغلاق ✕';
+    btn.addEventListener('click', closeSheet);
+    bar.appendChild(btn);
+    el.removeAttribute('hidden');
+    box.appendChild(bar);
+    box.appendChild(el);
+    overlay.appendChild(box);
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) closeSheet(); });
+    document.body.appendChild(overlay);
   }
 
   /* ---------- wiring ---------- */
