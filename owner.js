@@ -92,6 +92,7 @@
     return rpc('manager_pull', { p_token: state.token }).then(function (d) {
       var p = (d && d.payload) || {};
       state.branches = (p.branches || []).slice();
+      state.payload = p;
     }).catch(function () {});
   }
 
@@ -100,11 +101,14 @@
   }
 
   function render() {
-    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('attendance', 'الحضور') + tabBtn('transactions', 'الحركات') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
+    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('attendance', 'الحضور') + tabBtn('transactions', 'الحركات') + tabBtn('payroll', 'المرتبات') + tabBtn('receipts', 'الاستلام') + tabBtn('batches', 'الدفعات') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
     var body;
     if (state.tab === 'employees') body = renderEmployees();
     else if (state.tab === 'attendance') body = renderAttendance();
     else if (state.tab === 'transactions') body = renderTx();
+    else if (state.tab === 'payroll') body = renderReport('payroll');
+    else if (state.tab === 'receipts') body = renderReport('receipts');
+    else if (state.tab === 'batches') body = renderReport('batches');
     else if (state.tab === 'backups') body = renderBackups();
     else body = renderUsers();
     $('screen').innerHTML = nav + body;
@@ -235,6 +239,38 @@
         '<span id="oMsg" class="muted"></span></div>';
     }
     h += '</div>';
+    return h;
+  }
+
+
+  /* ---------- read-only reports from payload ---------- */
+  function renderReport(key) {
+    var p = state.payload || {};
+    var reports = p.reports || [];
+    var rep = reports.filter(function (r) { return r.key === key; })[0];
+    if (!rep) {
+      return '<div class="block"><h3>التقرير مش متاح</h3><p class="muted" style="padding:12px 16px">مفيش بيانات للتقرير ده — يمكن البرنامج على الديسك توب لسه مرفعش، أو الحساب مش مسموح له.</p></div>';
+    }
+    var h = '<div class="block"><h3>' + esc(rep.title || key) + '</h3>' +
+      '<p class="tiny muted" style="padding:8px 16px 0">عرض فقط — التعديل بيتعمل من تابات الموظفين/الحضور/الحركات أو من البرنامج.</p></div>';
+    (rep.branches || []).forEach(function (blk) {
+      var t = '<div class="block"><h3>' + esc(blk.branch || '') + '</h3><div class="tablewrap"><table><thead><tr>';
+      (blk.columns || []).forEach(function (c) { t += '<th>' + esc(c) + '</th>'; });
+      t += '</tr></thead><tbody>';
+      (blk.rows || []).forEach(function (row) {
+        t += '<tr>';
+        row.forEach(function (cell) { t += '<td class="tiny">' + esc(cell == null ? '' : cell) + '</td>'; });
+        t += '</tr>';
+      });
+      if (blk.totals && blk.totals.length) {
+        t += '<tr class="total">';
+        blk.totals.forEach(function (cell) { t += '<td class="tiny">' + esc(cell == null ? '' : cell) + '</td>'; });
+        t += '</tr>';
+      }
+      t += '</tbody></table></div></div>';
+      h += t;
+    });
+    if (!(rep.branches || []).length) h += '<div class="block"><p class="muted" style="padding:12px 16px">مفيش صفوف.</p></div>';
     return h;
   }
 
