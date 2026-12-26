@@ -1,7 +1,7 @@
 (function () {
   var cfg = window.MARATBATY_CONFIG || {};
   var TOKEN_KEY = 'maratbaty.token';
-  var state = { token: null, data: null, revision: null, activeReport: null, timer: null };
+  var state = { token: null, data: null, revision: null, activeReport: null, timer: null, role: null, att: {} };
 
   function $(id) { return document.getElementById(id); }
 
@@ -39,6 +39,17 @@
     $('password').value = '';
   }
 
+  document.addEventListener('click', function (ev) {
+    var el = ev.target.closest ? ev.target.closest('[data-att-status]') : null;
+    if (!el) return;
+    var emp = el.getAttribute('data-emp');
+    var st = el.getAttribute('data-att-status');
+    state.att = state.att || {};
+    state.att[emp] = state.att[emp] || {};
+    state.att[emp].status = st;
+    render(state.data);
+  });
+
   function showMain() {
     $('login').hidden = true;
     $('main').hidden = false;
@@ -54,6 +65,9 @@
 
   function render(data) {
     var payload = (data && data.payload) || {};
+    var role = (data && data.role) || state.role || 'viewer';
+    state.role = role;
+    if (role === 'entry') { renderEntry(data); return; }
     $('company').textContent = payload.company || 'مرتباتي';
     $('who').textContent = data && data.display_name ? '— ' + data.display_name : '';
     $('stamp').textContent = fmtStamp(data && data.pushed_at);
@@ -111,7 +125,9 @@
         var tr = document.createElement('tr');
         row.forEach(function (cell) {
           var td = document.createElement('td');
-          td.textContent = cell == null ? '' : String(cell);
+          var s = cell == null ? '' : String(cell);
+          td.textContent = s;
+          if (/^-?[\d][\d,\.\s%]*$/.test(s)) td.className = 'num';
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -121,7 +137,9 @@
         trt.className = 'total';
         blk.totals.forEach(function (cell) {
           var td = document.createElement('td');
-          td.textContent = cell == null ? '' : String(cell);
+          var s = cell == null ? '' : String(cell);
+          td.textContent = s;
+          if (/^-?[\d][\d,\.\s%]*$/.test(s)) td.className = 'num';
           trt.appendChild(td);
         });
         tbody.appendChild(trt);
@@ -138,6 +156,89 @@
       p.textContent = 'مفيش بيانات في التقرير ده لحد دلوقتي.';
       $('report').appendChild(p);
     }
+  }
+
+  function todayISO() {
+    var d = new Date();
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  function renderEntry(data) {
+    var payload = (data && data.payload) || {};
+    var branches = payload.branches || [];
+    var emps = payload.employees_lite || [];
+    state.att = state.att || {};
+    state.att.date = state.att.date || todayISO();
+    if (!state.att.branch) state.att.branch = branches[0] || '';
+
+    $('company').textContent = payload.company || 'مرتباتي';
+    $('who').textContent = data && data.display_name ? '— ' + data.display_name : '';
+    $('stamp').textContent = fmtStamp(data && data.pushed_at);
+    $('tabs').innerHTML = '';
+    $('empty').hidden = true;
+
+    var list = emps.filter(function (e) { return !state.att.branch || e.branch === state.att.branch; });
+    var rows = list.map(function (e) {
+      var cur = state.att[e.id] || {};
+      var mk = function (k, label) {
+        return '<button class="chip ' + (cur.status === k ? 'on' : '') + '" data-att-status="' + k + '" data-emp="' + e.id + '">' + label + '</button>';
+      };
+      return '<tr><td class="name"><b>' + e.name + '</b><div class="tiny muted">' + (e.job || '') + '</div></td>' +
+        '<td>' + (e.branch || '') + '</td>' +
+        '<td class="chips-cell">' + mk('present', 'حاضر') + mk('leave', 'إجازة') + mk('absent', 'غياب') + mk('exempt', 'معفى') + '</td>' +
+        '<td><input type="time" data-att-time="' + e.id + '" value="' + (cur.arrival || '') + '"></td></tr>';
+    }).join('');
+
+    $('report').innerHTML =
+      '<div class="block" style="padding:14px 16px">' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
+      '<label class="muted">التاريخ<input type="date" id="attDate" value="' + state.att.date + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
+      (branches.length > 1 ? '<label class="muted">الفرع<select id="attBranch" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px">' +
+        branches.map(function (b) { return '<option' + (b === state.att.branch ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></label>' : '') +
+      '<button id="attSave" style="padding:10px 18px;border:0;border-radius:10px;background:#0f6b4f;color:#fff;font:inherit;font-weight:700;cursor:pointer">حفظ الحضور</button>' +
+      '<span id="attMsg" class="muted"></span>' +
+      '</div></div>' +
+      '<div class="block"><h3>الموظفين — ' + (state.att.branch || 'كل الفروع') + ' (' + list.length + ')</h3>' +
+      '<div class="tablewrap"><table><thead><tr><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="4" class="muted">مفيش موظفين في الفرع ده</td></tr>') +
+      '</tbody></table></div></div>';
+
+    var dEl = $('attDate');
+    if (dEl) dEl.addEventListener('change', function () { state.att.date = dEl.value; render(state.data); });
+    var bEl = $('attBranch');
+    if (bEl) bEl.addEventListener('change', function () { state.att.branch = bEl.value; render(state.data); });
+    var sEl = $('attSave');
+    if (sEl) sEl.addEventListener('click', saveAttendance);
+  }
+
+  function saveAttendance() {
+    var rows = [];
+    var emps = ((state.data && state.data.payload && state.data.payload.employees_lite) || []);
+    emps.forEach(function (e) {
+      if (state.att.branch && e.branch !== state.att.branch) return;
+      var cur = state.att[e.id] || {};
+      if (!cur.status) return;
+      var t = document.querySelector('[data-att-time="' + e.id + '"]');
+      rows.push({
+        id: 'web-' + e.id + '-' + state.att.date,
+        date: state.att.date, employeeId: e.id, status: cur.status,
+        arrival: (t && t.value) || cur.arrival || '', branch: e.branch || state.att.branch,
+        share: 100, shift: '', customStart: '', note: ''
+      });
+    });
+    var msg = document.getElementById('attMsg');
+    if (!rows.length) { if (msg) msg.textContent = 'علّم حالة موظف واحد على الأقل'; return; }
+    if (msg) msg.textContent = 'بيحفظ…';
+    rpc('web_attendance_upsert', { p_session: state.token, p_rows: rows })
+      .then(function (r) {
+        if (msg) msg.textContent = 'اتحفظ ' + ((r && r.saved) || rows.length) + ' سطر — هيظهر في البرنامج على الديسك توب في ثواني';
+        state.att = { date: state.att.date, branch: state.att.branch };
+        render(state.data);
+      })
+      .catch(function (e) {
+        if (msg) msg.textContent = String(e.code || '').indexOf('not_allowed') >= 0 ? 'الحساب ده مش مسموح له يكتب حضور' : 'مش قادر أحفظ — جرب تاني';
+      });
   }
 
   function pull() {
@@ -197,6 +298,7 @@
     rpc('manager_login', { p_username: $('username').value.trim(), p_password: $('password').value })
       .then(function (res) {
         state.token = res.token;
+        state.role = res.role || 'viewer';
         state.revision = null;
         sessionStorage.setItem(TOKEN_KEY, res.token);
         showMain();

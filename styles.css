@@ -30,5 +30,6 @@ th{background:#fbfcfd;font-weight:700;color:#31404f;position:sticky;top:0}
 tr:last-child td{border-bottom:0}
 tr.total td{background:#f2f7f4;font-weight:700}
 .center{text-align:center}
-td{unicode-bidi:plaintext}
 @media (max-width:640px){th,td{padding:8px 9px;font-size:13px}#app{padding:10px}}
+
+td.num{unicode-bidi:plaintext}
