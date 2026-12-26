@@ -94,7 +94,9 @@
           '<td>' + esc(ROLE_AR[r.role] || r.role || '') + '</td>' +
           '<td class="tiny">' + esc(nb) + '</td>' +
           '<td class="tiny">' + esc(nr) + '</td>' +
-          '<td class="tiny">' + (r.active ? 'مفعّل' : '<span class="err">موقوف</span>') + '</td>' +
+          '<td class="tiny">' + (r.active
+            ? '<span style="display:inline-block;background:#e8f2ed;color:#0b563f;border-radius:999px;padding:2px 10px;font-weight:700">يدخل عادي</span>'
+            : '<span style="display:inline-block;background:#fdeceb;color:#b3261e;border-radius:999px;padding:2px 10px;font-weight:700">موقوف — مش بيدخل</span>') + '</td>' +
           '<td class="tiny">' + (r.last_login_at ? new Date(r.last_login_at).toLocaleDateString('ar-EG') : '—') + '</td>' +
           '<td><button class="ghost" data-edit="' + esc(r.username) + '">تعديل</button></td></tr>';
       }).join('') : '<tr><td colspan="8" class="muted">مفيش يوزرات</td></tr>') +
