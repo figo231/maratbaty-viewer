@@ -402,7 +402,7 @@
         (list.length ? list.map(function (t) {
           var m = t.tx || {};
           return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
-            '<td class="tiny">' + esc(a.name || empName(m.employeeId)) + '</td>' +
+            '<td class="tiny">' + esc(t.name || empName(m.employeeId)) + '</td>' +
             '<td class="tiny">' + esc(TX_AR[m.type] || m.type || '') + '</td>' +
             '<td class="tiny num">' + money(m.amount) + '</td>' +
             '<td class="tiny">' + esc(m.branch || '') + '</td>' +
@@ -478,7 +478,7 @@
         (list.length ? list.slice(0, 400).map(function (a) {
           var m = a.att || {};
           return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
-            '<td class="tiny">' + esc(t.name || empName(m.employeeId)) + '</td>' +
+            '<td class="tiny">' + esc(a.name || empName(m.employeeId)) + '</td>' +
             '<td class="tiny">' + esc(m.branch || '') + '</td>' +
             '<td class="tiny">' + esc(ATT_AR[m.status] || m.status || '') + '</td>' +
             '<td class="tiny">' + esc(m.arrival || '') + '</td>' +
