@@ -489,7 +489,7 @@
         state.role = res.role || 'viewer';
         state.revision = null;
         sessionStorage.setItem(TOKEN_KEY, res.token);
-        if ((res.role || 'viewer') === 'owner') sessionStorage.setItem('maratbaty.owner.token', res.token);
+        sessionStorage.setItem('maratbaty.owner.token', res.token);
         showMain();
         return hasEditPerms().then(function (canEdit) {
           if (canEdit) { location.replace('owner.html'); return; }
