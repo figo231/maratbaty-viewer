@@ -13,6 +13,12 @@
     });
   }
   var ROLE_AR = { owner: 'مالك', viewer: 'مدير — عرض', entry: 'مدخل حضور' };
+  var TABS = [
+    ['employees', 'الموظفين'], ['attendance', 'الحضور'], ['transactions', 'الحركات'],
+    ['payroll', 'كشف المرتبات'], ['receipts', 'كشف الاستلام'], ['batches', 'الدفعات'],
+    ['settings', 'الإعدادات'], ['managers', 'اليوزرات']
+  ];
+  var LVL_AR = { none: 'ممنوع', view: 'عرض بس', edit: 'إضافة وتعديل', delete: 'حذف كمان' };
   var REPORTS = [
     ['payroll', 'كشف المرتبات'], ['summary', 'ملخص الفروع'], ['employees', 'تفاصيل الموظفين'],
     ['attendance', 'الحضور اليومي'], ['receipts', 'كشف الاستلام'], ['batches', 'الدفعات والمتبقي'],
@@ -125,7 +131,9 @@
       '</tr></thead><tbody>' +
       (rows.length ? rows.map(function (r) {
         var nb = (r.branches || []).length ? r.branches.join('، ') : 'كل الفروع';
-        var nr = (r.reports || []).length ? (r.reports || []).length + ' تقرير' : 'كل التقارير';
+        var pm = r.perms || {};
+        var canEdit = TABS.filter(function (t) { return (pm[t[0]] === 'edit' || pm[t[0]] === 'delete'); }).map(function (t) { return t[1]; });
+        var nr = canEdit.length ? ('يعدل: ' + canEdit.join('، ')) : 'عرض فقط';
         return '<tr><td><b>' + esc(r.username) + '</b>' + (r.has_mcp ? ' <span class="tiny muted">Claude</span>' : '') +
           (r.has_password ? '' : ' <span class="tiny err">من غير باسورد</span>') + '</td>' +
           '<td>' + esc(r.display_name || '') + '</td>' +
@@ -159,11 +167,16 @@
           var on = (f.branches || []).indexOf(b) >= 0;
           return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="oB" value="' + esc(b) + '"' + (on ? ' checked' : '') + '> ' + esc(b) + '</label>';
         }).join('') + '</div>';
-      h += '<p class="tiny muted" style="margin:12px 16px 4px">التقارير المسموحة — من غير اختيار = كل التقارير</p><div class="chips">' +
-        REPORTS.map(function (r) {
-          var on = (f.reports || []).indexOf(r[0]) >= 0;
-          return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="oRp" value="' + r[0] + '"' + (on ? ' checked' : '') + '> ' + esc(r[1]) + '</label>';
-        }).join('') + '</div>';
+      h += '<p class="tiny muted" style="margin:12px 16px 4px">صلاحيات التابات — لكل تاب اختار المستوى</p>' +
+        '<div style="padding:0 16px"><div class="tablewrap"><table><thead><tr><th>التاب</th><th>المستوى</th></tr></thead><tbody>' +
+        TABS.map(function (t) {
+          var cur = (f.perms || {})[t[0]] || 'none';
+          return '<tr><td class="tiny">' + esc(t[1]) + '</td><td>' +
+            '<select class="permSel" data-tabkey="' + t[0] + '" style="padding:6px 8px;border:1px solid #e2e8ef;border-radius:8px;font:inherit">' +
+            Object.keys(LVL_AR).map(function (k) {
+              return '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + LVL_AR[k] + '</option>';
+            }).join('') + '</select></td></tr>';
+        }).join('') + '</tbody></table></div></div>';
       h += '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
         '<button id="oSave">حفظ</button>' +
         '<button id="oCancel" class="ghost">إلغاء</button>' +
@@ -527,7 +540,7 @@
     });
 
     if ($('oNew')) $('oNew').addEventListener('click', function () {
-      state.form = { username: '', display_name: '', role: 'viewer', branches: [], reports: [], active: true };
+      state.form = { username: '', display_name: '', role: 'viewer', branches: [], reports: [], perms: rolePerms('viewer'), active: true };
       render();
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-edit]'), function (b) {
@@ -536,12 +549,19 @@
         var row = (state.rows || []).filter(function (r) { return r.username === u; })[0] || {};
         state.form = {
           username: row.username, display_name: row.display_name || '', role: row.role || 'viewer',
-          branches: row.branches || [], reports: row.reports || [], active: row.active !== false
+          branches: row.branches || [], reports: row.reports || [], perms: row.perms || rolePerms(row.role || 'viewer'), active: row.active !== false
         };
         render();
       });
     });
     if ($('oCancel')) $('oCancel').addEventListener('click', function () { state.form = null; render(); });
+    if ($('oR')) $('oR').addEventListener('change', function () {
+      var preset = rolePerms($('oR').value);
+      Array.prototype.forEach.call(document.querySelectorAll('.permSel'), function (sel) {
+        var k = sel.getAttribute('data-tabkey');
+        sel.value = preset[k] || 'none';
+      });
+    });
     if ($('oSave')) $('oSave').addEventListener('click', saveUser);
     if ($('oDel')) $('oDel').addEventListener('click', delUser);
 
@@ -622,6 +642,22 @@
     });
   }
 
+  function rolePerms(role) {
+    if (role === 'owner') {
+      return { employees: 'delete', attendance: 'delete', transactions: 'delete', payroll: 'view', receipts: 'delete', batches: 'delete', settings: 'delete', managers: 'delete' };
+    }
+    if (role === 'entry') return { attendance: 'edit' };
+    return { employees: 'view', attendance: 'view', transactions: 'view', payroll: 'view', receipts: 'view', batches: 'view', settings: 'view', managers: 'view' };
+  }
+
+  function collectPerms() {
+    var out = {};
+    Array.prototype.forEach.call(document.querySelectorAll('.permSel'), function (sel) {
+      out[sel.getAttribute('data-tabkey')] = sel.value;
+    });
+    return out;
+  }
+
   function pick(sel) {
     return Array.prototype.map.call(document.querySelectorAll(sel + ':checked'), function (i) { return i.value; });
   }
@@ -637,8 +673,9 @@
       p_session: state.token, p_username: u,
       p_password: $('oP').value || null,
       p_display_name: $('oD').value.trim(),
-      p_branches: pick('.oB'), p_reports: pick('.oRp'),
-      p_active: $('oA').checked, p_role: $('oR').value
+      p_branches: pick('.oB'), p_reports: [],
+      p_active: $('oA').checked, p_role: $('oR').value,
+      p_perms: collectPerms()
     }).then(function () { state.form = null; state.msg = ''; return load(); })
       .catch(function (e) {
         $('oSave').disabled = false;
