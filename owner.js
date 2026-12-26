@@ -3,7 +3,8 @@
   var TOKEN_KEY = 'maratbaty.owner.token';
   var state = {
     token: null, tab: 'users', rows: null, form: null, branches: [],
-    backups: null, employees: null, empForm: null, empQuery: '', msg: ''
+    backups: null, employees: null, empForm: null, empQuery: '', msg: '',
+    tx: null, txForm: null, txF: null, att: null, attForm: null, attF: null
   };
   function $(id) { return document.getElementById(id); }
   function esc(v) {
@@ -99,8 +100,13 @@
   }
 
   function render() {
-    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
-    var body = state.tab === 'employees' ? renderEmployees() : (state.tab === 'backups' ? renderBackups() : renderUsers());
+    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('attendance', 'الحضور') + tabBtn('transactions', 'الحركات') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
+    var body;
+    if (state.tab === 'employees') body = renderEmployees();
+    else if (state.tab === 'attendance') body = renderAttendance();
+    else if (state.tab === 'transactions') body = renderTx();
+    else if (state.tab === 'backups') body = renderBackups();
+    else body = renderUsers();
     $('screen').innerHTML = nav + body;
     wire();
     if (state.msg) setMsg(state.msg);
@@ -251,12 +257,162 @@
       '<button id="oBackup">+ نسخة دلوقتي</button><span id="oMsg" class="muted"></span></p></div>';
   }
 
+
+  /* ---------- transactions (سلف/مكافآت/جزاء/إضافي/دفعات) ---------- */
+  var TX_AR = { loan: 'سلفة', bonus: 'مكافأة', overtime: 'يوم إضافي', penalty: 'جزاء', payment: 'دفعة مرتب', dayDeduction: 'خصم يوم' };
+  var ATT_AR = { present: 'حاضر', leave: 'إجازة', absent: 'غياب', exempt: 'معفى' };
+
+  function thisMonth() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  function empName(id) {
+    var row = (state.employees || []).filter(function (e) { return e.id === id; })[0];
+    return row ? (row.emp || {}).name || id : id;
+  }
+
+  function loadTx() {
+    if (!state.txF) state.txF = { month: thisMonth(), type: '' };
+    state.tx = null;
+    render();
+    return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month })
+      .then(function (rows) { state.tx = rows || []; render(); })
+      .catch(function (e) { state.tx = []; render(); handleErr(e, 'مش قادر أجيب الحركات'); });
+  }
+
+  function renderTx() {
+    var all = state.tx || [];
+    var list = all.filter(function (t) { return !state.txF.type || (t.tx || {}).type === state.txF.type; });
+    var total = list.reduce(function (a, t) { return a + (Number((t.tx || {}).amount) || 0); }, 0);
+
+    var h = '<div class="block"><h3>الحركات — ' + esc(state.txF.month) + ' (' + list.length + ')</h3>' +
+      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
+      '<label class="tiny muted">الشهر<input id="txMonth" type="month" value="' + esc(state.txF.month) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
+      '<label class="tiny muted">النوع<select id="txType" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px">' +
+      '<option value="">الكل</option>' +
+      Object.keys(TX_AR).map(function (k) {
+        return '<option value="' + k + '"' + (state.txF.type === k ? ' selected' : '') + '>' + TX_AR[k] + '</option>';
+      }).join('') + '</select></label>' +
+      '<button id="txNew">+ حركة جديدة</button>' +
+      '<span class="tiny muted">الإجمالي: ' + money(total) + '</span>' +
+      '<span id="oMsg" class="muted"></span></div>' +
+      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>الفرع</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
+      (state.tx === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
+        (list.length ? list.map(function (t) {
+          var m = t.tx || {};
+          return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
+            '<td class="tiny">' + esc(empName(m.employeeId)) + '</td>' +
+            '<td class="tiny">' + esc(TX_AR[m.type] || m.type || '') + '</td>' +
+            '<td class="tiny num">' + money(m.amount) + '</td>' +
+            '<td class="tiny">' + esc(m.branch || '') + '</td>' +
+            '<td class="tiny">' + esc(m.note || '') + '</td>' +
+            '<td><button class="ghost" data-tx="' + esc(t.id) + '">تعديل</button></td></tr>';
+        }).join('') : '<tr><td colspan="7" class="muted">مفيش حركات في الشهر ده</td></tr>')) +
+      '</tbody></table></div></div>';
+
+    var f = state.txForm;
+    h += '<div class="block"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حركة' : 'حركة جديدة') + '</h3>';
+    if (f) {
+      h += '<div class="adm-form">' +
+        '<label>الموظف<select id="txEmp">' + (state.employees || []).map(function (e) {
+          return '<option value="' + esc(e.id) + '"' + (f.employeeId === e.id ? ' selected' : '') + '>' + esc((e.emp || {}).name || '') + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>النوع<select id="txT">' + Object.keys(TX_AR).map(function (k) {
+          return '<option value="' + k + '"' + ((f.type || 'loan') === k ? ' selected' : '') + '>' + TX_AR[k] + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>المبلغ<input id="txAmt" type="number" step="0.01" value="' + esc(f.amount || '') + '"></label>' +
+        '<label>التاريخ<input id="txDate" type="date" value="' + esc(f.date || '') + '"></label>' +
+        '<label>الفرع<select id="txBr">' + ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
+          return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
+        })).join('') + '</select></label>' +
+        '<label>ملاحظة<input id="txNote" value="' + esc(f.note || '') + '"></label>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
+        '<button id="txSave">حفظ</button><button id="txCancel" class="ghost">إلغاء</button>' +
+        (f.id ? '<button id="txDel" class="ghost danger">حذف</button>' : '') +
+        '<span id="oMsg" class="muted"></span></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  /* ---------- attendance ---------- */
+  function loadAtt() {
+    if (!state.attF) {
+      var d = new Date();
+      var p = function (n) { return String(n).padStart(2, '0'); };
+      var from = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-01';
+      var to = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+      state.attF = { from: from, to: to, branch: '' };
+    }
+    state.att = null;
+    render();
+    return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch })
+      .then(function (rows) { state.att = rows || []; render(); })
+      .catch(function (e) { state.att = []; render(); handleErr(e, 'مش قادر أجيب الحضور'); });
+  }
+
+  function renderAttendance() {
+    var list = state.att || [];
+    var h = '<div class="block"><h3>الحضور (' + list.length + ')</h3>' +
+      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
+      '<label class="tiny muted">من<input id="attFrom" type="date" value="' + esc(state.attF.from) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
+      '<label class="tiny muted">لـ<input id="attTo" type="date" value="' + esc(state.attF.to) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
+      '<label class="tiny muted">الفرع<select id="attBr" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px">' +
+      '<option value="">كل الفروع</option>' + (state.branches || []).map(function (b) {
+        return '<option value="' + esc(b) + '"' + (state.attF.branch === b ? ' selected' : '') + '>' + esc(b) + '</option>';
+      }).join('') + '</select></label>' +
+      '<button id="attNew">+ تسجيل حضور</button>' +
+      '<span id="oMsg" class="muted"></span></div>' +
+      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
+      (state.att === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
+        (list.length ? list.slice(0, 400).map(function (a) {
+          var m = a.att || {};
+          return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
+            '<td class="tiny">' + esc(empName(m.employeeId)) + '</td>' +
+            '<td class="tiny">' + esc(m.branch || '') + '</td>' +
+            '<td class="tiny">' + esc(ATT_AR[m.status] || m.status || '') + '</td>' +
+            '<td class="tiny">' + esc(m.arrival || '') + '</td>' +
+            '<td class="tiny">' + esc(m.note || '') + '</td>' +
+            '<td><button class="ghost" data-att="' + esc(a.id) + '">تعديل</button></td></tr>';
+        }).join('') : '<tr><td colspan="7" class="muted">مفيش حضور في الفترة دي</td></tr>')) +
+      '</tbody></table></div></div>';
+
+    var f = state.attForm;
+    h += '<div class="block"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حضور' : 'تسجيل حضور') + '</h3>';
+    if (f) {
+      h += '<div class="adm-form">' +
+        '<label>الموظف<select id="atEmp">' + (state.employees || []).map(function (e) {
+          return '<option value="' + esc(e.id) + '"' + (f.employeeId === e.id ? ' selected' : '') + '>' + esc((e.emp || {}).name || '') + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>التاريخ<input id="atDate" type="date" value="' + esc(f.date || '') + '"></label>' +
+        '<label>الحالة<select id="atStatus">' + Object.keys(ATT_AR).map(function (k) {
+          return '<option value="' + k + '"' + ((f.status || 'present') === k ? ' selected' : '') + '>' + ATT_AR[k] + '</option>';
+        }).join('') + '</select></label>' +
+        '<label>وقت الحضور<input id="atArr" type="time" value="' + esc(f.arrival || '') + '"></label>' +
+        '<label>الفرع<select id="atBr2">' + ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
+          return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
+        })).join('') + '</select></label>' +
+        '<label>ملاحظة<input id="atNote" value="' + esc(f.note || '') + '"></label>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
+        '<button id="atSave">حفظ</button><button id="atCancel" class="ghost">إلغاء</button>' +
+        (f.id ? '<button id="atDel" class="ghost danger">حذف</button>' : '') +
+        '<span id="oMsg" class="muted"></span></div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
   /* ---------- wiring ---------- */
   function wire() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
       b.addEventListener('click', function () {
         state.tab = b.getAttribute('data-tab');
         state.msg = '';
+        if (state.tab === 'transactions' && state.tx === null) { loadTx(); return; }
+        if (state.tab === 'attendance' && state.att === null) { loadAtt(); return; }
         render();
       });
     });
@@ -311,6 +467,45 @@
     if ($('eCancel')) $('eCancel').addEventListener('click', function () { state.empForm = null; render(); });
     if ($('eSave')) $('eSave').addEventListener('click', saveEmp);
     if ($('eDel')) $('eDel').addEventListener('click', delEmp);
+
+    if ($('txMonth')) $('txMonth').addEventListener('change', function () { state.txF.month = $('txMonth').value; loadTx(); });
+    if ($('txType')) $('txType').addEventListener('change', function () { state.txF.type = $('txType').value; render(); });
+    if ($('txNew')) $('txNew').addEventListener('click', function () {
+      state.txForm = { id: '', employeeId: ((state.employees || [])[0] || {}).id || '', type: 'loan', amount: '', date: todayISO(), branch: (state.branches || [])[0] || '', note: '' };
+      render();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tx]'), function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-tx');
+        var row = (state.tx || []).filter(function (t) { return t.id === id; })[0];
+        if (!row) return;
+        state.txForm = Object.assign({}, row.tx, { id: id });
+        render();
+      });
+    });
+    if ($('txCancel')) $('txCancel').addEventListener('click', function () { state.txForm = null; render(); });
+    if ($('txSave')) $('txSave').addEventListener('click', saveTx);
+    if ($('txDel')) $('txDel').addEventListener('click', delTx);
+
+    if ($('attFrom')) $('attFrom').addEventListener('change', function () { state.attF.from = $('attFrom').value; loadAtt(); });
+    if ($('attTo')) $('attTo').addEventListener('change', function () { state.attF.to = $('attTo').value; loadAtt(); });
+    if ($('attBr')) $('attBr').addEventListener('change', function () { state.attF.branch = $('attBr').value; loadAtt(); });
+    if ($('attNew')) $('attNew').addEventListener('click', function () {
+      state.attForm = { id: '', employeeId: ((state.employees || [])[0] || {}).id || '', date: todayISO(), status: 'present', arrival: '', branch: (state.branches || [])[0] || '', note: '' };
+      render();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-att]'), function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-att');
+        var row = (state.att || []).filter(function (a) { return a.id === id; })[0];
+        if (!row) return;
+        state.attForm = Object.assign({}, row.att, { id: id });
+        render();
+      });
+    });
+    if ($('atCancel')) $('atCancel').addEventListener('click', function () { state.attForm = null; render(); });
+    if ($('atSave')) $('atSave').addEventListener('click', saveAtt);
+    if ($('atDel')) $('atDel').addEventListener('click', delAtt);
 
     if ($('oBackup')) $('oBackup').addEventListener('click', doBackup);
     Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) {
@@ -397,6 +592,76 @@
     setMsg('بيحذف…');
     rpc('owner_employee_delete', { p_session: state.token, p_id: f.id })
       .then(function () { state.empForm = null; state.msg = 'اتمسح'; return load(); })
+      .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
+  }
+
+  function todayISO() {
+    var d = new Date();
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  function saveTx() {
+    var f = state.txForm;
+    if (!f) return;
+    var body = {
+      id: f.id || '',
+      employeeId: $('txEmp').value,
+      type: $('txT').value,
+      amount: $('txAmt').value,
+      date: $('txDate').value,
+      branch: $('txBr').value,
+      note: ($('txNote').value || '').trim()
+    };
+    if (!body.amount || Number(body.amount) <= 0) { setMsg('اكتب مبلغ أكبر من صفر', true); return; }
+    if (!body.date) { setMsg('اختار التاريخ', true); return; }
+    $('txSave').disabled = true;
+    setMsg('بيحفظ…');
+    rpc('owner_transaction_save', { p_session: state.token, p_tx: body })
+      .then(function () { state.txForm = null; state.msg = 'اتحفظت'; return loadTx(); })
+      .catch(function (e) { $('txSave').disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
+  }
+
+  function delTx() {
+    var f = state.txForm;
+    if (!f || !f.id) return;
+    if (!window.confirm('تحذف الحركة دي؟')) return;
+    setMsg('بيحذف…');
+    rpc('owner_transaction_delete', { p_session: state.token, p_id: f.id })
+      .then(function () { state.txForm = null; state.msg = 'اتمسحت'; return loadTx(); })
+      .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
+  }
+
+  function saveAtt() {
+    var f = state.attForm;
+    if (!f) return;
+    var body = {
+      id: f.id || '',
+      employeeId: $('atEmp').value,
+      date: $('atDate').value,
+      status: $('atStatus').value,
+      arrival: $('atArr').value || '',
+      branch: $('atBr2').value,
+      note: ($('atNote').value || '').trim(),
+      share: 100,
+      shift: f.shift || '',
+      customStart: f.customStart || ''
+    };
+    if (!body.date) { setMsg('اختار التاريخ', true); return; }
+    $('atSave').disabled = true;
+    setMsg('بيحفظ…');
+    rpc('owner_attendance_save', { p_session: state.token, p_att: body })
+      .then(function () { state.attForm = null; state.msg = 'اتحفظ'; return loadAtt(); })
+      .catch(function (e) { $('atSave').disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
+  }
+
+  function delAtt() {
+    var f = state.attForm;
+    if (!f || !f.id) return;
+    if (!window.confirm('تحذف سجل الحضور ده؟')) return;
+    setMsg('بيحذف…');
+    rpc('owner_attendance_delete', { p_session: state.token, p_id: f.id })
+      .then(function () { state.attForm = null; state.msg = 'اتمسح'; return loadAtt(); })
       .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
   }
 
