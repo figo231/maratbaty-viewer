@@ -119,6 +119,7 @@
     else body = renderUsers();
     $('screen').innerHTML = nav + body;
     wire();
+    labelize();
     mountSheet();
     if (state.msg) setMsg(state.msg);
   }
@@ -126,7 +127,7 @@
   /* ---------- users ---------- */
   function renderUsers() {
     var rows = state.rows || [];
-    var h = '<div class="block"><h3>اليوزرات (' + rows.length + ')</h3><div class="tablewrap"><table><thead><tr>' +
+    var h = '<div class="block"><h3>اليوزرات (' + rows.length + ')</h3><div class="tablewrap cards"><table><thead><tr>' +
       '<th>المستخدم</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>التقارير</th><th>الحالة</th><th>آخر دخول</th><th></th>' +
       '</tr></thead><tbody>' +
       (rows.length ? rows.map(function (r) {
@@ -292,7 +293,7 @@
   function renderBackups() {
     var bk = state.backups;
     return '<div class="block"><h3>النسخ الاحتياطية</h3>' +
-      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' +
+      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' +
       (bk === null ? '<tr><td colspan="5" class="muted">بيحمّل…</td></tr>' :
         (bk.length ? bk.map(function (b) {
           var d = new Date(b.created_at);
@@ -474,9 +475,23 @@
       '.tablewrap.cards tr{display:block;border-bottom:1px solid #e2e8ef;padding:10px 12px}' +
       '.tablewrap.cards td{display:block;border:0;padding:3px 0;white-space:normal;text-align:right}' +
       '.tablewrap.cards td:last-child{padding-top:8px}' +
+      '.tablewrap.cards td[data-label]:before{content:attr(data-label) ": ";color:#6b7a8c;font-weight:700}' +
       '.adm-form{padding:0 12px}' +
       '.sheet-box{padding-bottom:env(safe-area-inset-bottom)}' +
     '}';
+
+
+  function labelize() {
+    Array.prototype.forEach.call(document.querySelectorAll('.tablewrap.cards'), function (wrap) {
+      var ths = Array.prototype.map.call(wrap.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+      Array.prototype.forEach.call(wrap.querySelectorAll('tbody tr'), function (tr) {
+        Array.prototype.forEach.call(tr.children, function (td, i) {
+          var lbl = ths[i] || '';
+          if (lbl) td.setAttribute('data-label', lbl);
+        });
+      });
+    });
+  }
 
   function ensureCss() {
     if (document.getElementById('sheetCss')) return;
