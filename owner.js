@@ -50,6 +50,19 @@
     el.className = bad ? 'err' : 'ok';
   }
 
+  function handleErr(e, fallback) {
+    var c = String(e && e.code || '');
+    if (c.indexOf('bad_session') >= 0) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      state.token = null;
+      showLogin('الجلسة انتهت (يمكن دخلت من جهاز تاني)، ادخل تاني.');
+      return true;
+    }
+    if (c.indexOf('not_owner') >= 0) { setMsg('الحساب ده مش مالك.', true); return true; }
+    setMsg(fallback || 'مش قادر أحفظ — جرب تاني', true);
+    return false;
+  }
+
   function load() {
     var jobs = [
       rpc('owner_managers', { p_session: state.token }),
@@ -326,10 +339,9 @@
       .catch(function (e) {
         $('oSave').disabled = false;
         var c = String(e.code || '');
-        if (c.indexOf('password_required') >= 0) setMsg('لازم تحط كلمة سر لليوزر الجديد', true);
-        else if (c.indexOf('bad_username') >= 0) setMsg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true);
-        else if (c.indexOf('not_owner') >= 0) setMsg('الحساب ده مش مالك.', true);
-        else setMsg('مش قادر أحفظ — جرب تاني', true);
+        if (c.indexOf('password_required') >= 0) { setMsg('لازم تحط كلمة سر لليوزر الجديد', true); return; }
+        if (c.indexOf('bad_username') >= 0) { setMsg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true); return; }
+        handleErr(e, 'مش قادر أحفظ — جرب تاني');
       });
   }
 
@@ -342,7 +354,8 @@
       .then(function () { state.form = null; state.msg = ''; return load(); })
       .catch(function (e) {
         var c = String(e.code || '');
-        setMsg(c.indexOf('cannot_delete_self') >= 0 ? 'مش تقدر تحذف حسابك أنت' : 'مش قادر أحذف — جرب تاني', true);
+        if (c.indexOf('cannot_delete_self') >= 0) { setMsg('مش تقدر تحذف حسابك أنت', true); return; }
+        handleErr(e, 'مش قادر أحذف — جرب تاني');
       });
   }
 
@@ -372,10 +385,8 @@
       .then(function () { state.empForm = null; state.msg = 'اتحفظ — هيظهر في البرنامج في ثواني'; return load(); })
       .catch(function (e) {
         $('eSave').disabled = false;
-        var c = String(e.code || '');
-        if (c.indexOf('name_required') >= 0) setMsg('اسم الموظف مطلوب', true);
-        else if (c.indexOf('not_owner') >= 0) setMsg('الحساب ده مش مالك.', true);
-        else setMsg('مش قادر أحفظ — جرب تاني', true);
+        if (String(e.code || '').indexOf('name_required') >= 0) { setMsg('اسم الموظف مطلوب', true); return; }
+        handleErr(e, 'مش قادر أحفظ — جرب تاني');
       });
   }
 
@@ -386,14 +397,14 @@
     setMsg('بيحذف…');
     rpc('owner_employee_delete', { p_session: state.token, p_id: f.id })
       .then(function () { state.empForm = null; state.msg = 'اتمسح'; return load(); })
-      .catch(function () { setMsg('مش قادر أحذف — جرب تاني', true); });
+      .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
   }
 
   function doBackup() {
     setMsg('بيعمل نسخة…');
     rpc('owner_backup', { p_session: state.token, p_note: 'نسخة من شاشة الإدارة' })
       .then(function () { state.msg = 'اتعملت نسخة'; return load(); })
-      .catch(function () { setMsg('مش قادر أعمل نسخة — جرب تاني', true); });
+      .catch(function (e) { handleErr(e, 'مش قادر أعمل نسخة — جرب تاني'); });
   }
 
   function doRestore(id) {
@@ -401,7 +412,7 @@
     setMsg('بيرجّع…');
     rpc('owner_restore', { p_session: state.token, p_backup_id: Number(id) })
       .then(function () { state.msg = 'رجعت النسخة'; return load(); })
-      .catch(function () { setMsg('مش قادر أرجّع — جرب تاني', true); });
+      .catch(function (e) { handleErr(e, 'مش قادر أرجّع — جرب تاني'); });
   }
 
   $('login-form').addEventListener('submit', function (ev) {
