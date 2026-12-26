@@ -416,6 +416,16 @@
       });
   }
 
+  function hasEditPerms() {
+    return rpc('my_perms', { p_token: state.token }).then(function (me) {
+      if (!me) return false;
+      if (me.role === 'owner') return true;
+      var perms = me.perms || {};
+      var lvl = { none: 0, view: 1, edit: 2, delete: 3 };
+      return Object.keys(perms).some(function (k) { return (lvl[perms[k]] || 0) >= 2; });
+    }).catch(function () { return false; });
+  }
+
   function pull() {
     return rpc('manager_pull', { p_token: state.token }).then(function (data) {
       if (data && data.empty) {
@@ -433,7 +443,10 @@
     rpc('manager_revision', { p_token: state.token }).then(function (rev) {
       if (String(rev) !== String(state.revision)) {
         state.revision = rev;
-        return pull();
+        return hasEditPerms().then(function (canEdit) {
+          if (canEdit) { location.replace('owner.html'); return; }
+          return pull();
+        });
       }
     }).catch(function (e) {
       if (e.code === 'bad_session') {
@@ -478,7 +491,10 @@
         sessionStorage.setItem(TOKEN_KEY, res.token);
         if ((res.role || 'viewer') === 'owner') sessionStorage.setItem('maratbaty.owner.token', res.token);
         showMain();
-        return pull().then(function () { startTimer(); });
+        return hasEditPerms().then(function (canEdit) {
+          if (canEdit) { location.replace('owner.html'); return; }
+          return pull().then(function () { startTimer(); });
+        });
       })
       .catch(function (e) { $('login-msg').textContent = loginError(e); })
       .then(function () { btn.disabled = false; });
@@ -501,7 +517,10 @@
   if (saved) {
     state.token = saved;
     showMain();
-    pull().then(function () { startTimer(); }).catch(function (e) {
+    hasEditPerms().then(function (canEdit) {
+      if (canEdit) { location.replace('owner.html'); return; }
+      return pull().then(function () { startTimer(); });
+    }).catch(function (e) {
       if (e.code === 'bad_session') {
         sessionStorage.removeItem(TOKEN_KEY);
         state.token = null;
