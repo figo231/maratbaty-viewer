@@ -364,7 +364,7 @@
     render();
     return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month })
       .then(function (rows) { state.tx = rows || []; render(); })
-      .catch(function (e) { state.tx = []; render(); handleErr(e, 'مش قادر أجيب الحركات'); });
+      .catch(function (e) { state.tx = []; render(); handleErr(e, 'مش قادر أجيب الحركات (' + String((e && (e.code || e.message)) || e).slice(0, 80) + ')'); });
   }
 
   function renderTx() {
@@ -436,7 +436,7 @@
     render();
     return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch })
       .then(function (rows) { state.att = rows || []; render(); })
-      .catch(function (e) { state.att = []; render(); handleErr(e, 'مش قادر أجيب الحضور'); });
+      .catch(function (e) { state.att = []; render(); handleErr(e, 'مش قادر أجيب الحضور (' + String((e && (e.code || e.message)) || e).slice(0, 80) + ')'); });
   }
 
   function renderAttendance() {
