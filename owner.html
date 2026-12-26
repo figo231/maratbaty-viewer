@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مرتباتي — الإدارة</title>
+<link rel="stylesheet" href="styles.css?v=50">
+</head>
+<body>
+<div id="app">
+  <section id="login" class="card login">
+    <h1>مرتباتي — الإدارة</h1>
+    <p class="muted">دخول المالك</p>
+    <form id="login-form" autocomplete="on">
+      <label>اسم المستخدم<input id="username" name="username" autocapitalize="none" autocomplete="username" required></label>
+      <label>كلمة السر<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" id="login-btn">دخول</button>
+      <p id="login-msg" class="err" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="main" hidden>
+    <header class="topbar">
+      <div>
+        <strong>الإدارة</strong>
+        <span id="who" class="muted"></span>
+      </div>
+      <div class="actions">
+        <a class="ghost" href="index.html" style="text-decoration:none;padding:7px 12px;border:1px solid #e2e8ef;border-radius:9px">التقارير</a>
+        <button id="refresh" class="ghost">تحديث</button>
+        <button id="logout" class="ghost">خروج</button>
+      </div>
+    </header>
+    <main id="screen" class="report"></main>
+  </section>
+</div>
+<script src="config.js?v=50"></script>
+<script src="owner.js?v=50"></script>
+</body>
+</html>
