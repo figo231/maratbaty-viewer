@@ -1,7 +1,7 @@
 (function () {
   var cfg = window.MARATBATY_CONFIG || {};
   var TOKEN_KEY = 'maratbaty.owner.token';
-  var state = { token: null, rows: null, form: null, branches: [], reportKeys: [] };
+  var state = { token: null, rows: null, form: null, branches: [], reportKeys: [], backups: null };
   function $(id) { return document.getElementById(id); }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
@@ -55,10 +55,11 @@
 
   function load() {
     $('screen').innerHTML = '<div class="block"><p class="muted" style="padding:12px 16px">بيحمّل…</p></div>';
-    var jobs = [rpc('owner_managers', { p_session: state.token })];
+    var jobs = [rpc('owner_managers', { p_session: state.token }), rpc('owner_backups', { p_session: state.token })];
     if (!state.branches.length) jobs.push(loadBranches());
     return Promise.all(jobs).then(function (r) {
       state.rows = r[0] || [];
+      state.backups = r[1] || [];
       render();
     }).catch(function (e) {
       var c = String(e.code || '');
@@ -133,6 +134,23 @@
         '<span id="oMsg" class="muted"></span></div>';
     }
     h += '</div>';
+
+    var bk = state.backups;
+    h += '<div class="block"><h3>النسخ الاحتياطية</h3>' +
+      '<div class="tablewrap"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' +
+      (bk === null ? '<tr><td colspan="5" class="muted">بيحمّل…</td></tr>' :
+        (bk.length ? bk.map(function (b) {
+          var d = new Date(b.created_at);
+          var ds = d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+          return '<tr><td class="tiny">' + esc(ds) + '</td><td class="tiny">' + esc(b.label || '') + '</td>' +
+            '<td class="tiny">' + (b.employees == null ? '—' : b.employees) + '</td>' +
+            '<td class="tiny">' + (b.revision == null ? '—' : b.revision) + '</td>' +
+            '<td><button class="ghost" data-restore="' + b.id + '">رجّع النسخة دي</button></td></tr>';
+        }).join('') : '<tr><td colspan="5" class="muted">مفيش نسخ لسه</td></tr>')) +
+      '</tbody></table></div>' +
+      '<p style="margin:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
+      '<button id="oBackup">+ نسخة دلوقتي</button><span id="oBMsg" class="muted"></span></p></div>';
+
     $('screen').innerHTML = h;
 
     $('who').textContent = '';
@@ -155,6 +173,10 @@
     if ($('oCancel')) $('oCancel').addEventListener('click', function () { state.form = null; render(); });
     if ($('oSave')) $('oSave').addEventListener('click', save);
     if ($('oDel')) $('oDel').addEventListener('click', del);
+    if ($('oBackup')) $('oBackup').addEventListener('click', doBackup);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) {
+      b.addEventListener('click', function () { doRestore(b.getAttribute('data-restore')); });
+    });
   }
 
   function pick(sel) {
@@ -185,6 +207,25 @@
       else if (c.indexOf('not_owner') >= 0) msg('الحساب ده مش مالك.', true);
       else msg('مش قادر أحفظ — جرب تاني', true);
     });
+  }
+
+  function doBackup() {
+    var el = $('oBMsg');
+    if (el) el.textContent = 'بيعمل نسخة…';
+    rpc('owner_backup', { p_session: state.token, p_note: 'نسخة من شاشة الإدارة' })
+      .then(function () { return load(); })
+      .then(function () { var e2 = $('oBMsg'); if (e2) e2.textContent = 'اتعملت نسخة'; })
+      .catch(function () { var e3 = $('oBMsg'); if (e3) e3.textContent = 'مش قادر أعمل نسخة — جرب تاني'; });
+  }
+
+  function doRestore(id) {
+    if (!window.confirm('ترجّع البيانات لنسخة #' + id + '؟ اللي موجود دلوقتي بيتحفظ كنسخة قبله.')) return;
+    var el = $('oBMsg');
+    if (el) el.textContent = 'بيرجّع…';
+    rpc('owner_restore', { p_session: state.token, p_backup_id: Number(id) })
+      .then(function () { return load(); })
+      .then(function () { var e2 = $('oBMsg'); if (e2) e2.textContent = 'رجعت النسخة'; })
+      .catch(function () { var e3 = $('oBMsg'); if (e3) e3.textContent = 'مش قادر أرجّع — جرب تاني'; });
   }
 
   function del() {
