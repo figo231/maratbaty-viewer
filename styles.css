@@ -33,3 +33,26 @@ tr.total td{background:#f2f7f4;font-weight:700}
 @media (max-width:640px){th,td{padding:8px 9px;font-size:13px}#app{padding:10px}}
 
 td.num{unicode-bidi:plaintext}
+
+/* --- owner admin + entry chips --- */
+.tiny{font-size:12px}
+.ok{color:var(--accent);min-height:20px;margin:10px 0 0;font-size:14px}
+button.ghost.danger{color:var(--err);border-color:#f0cdc9}
+button.danger{color:var(--err);border-color:#f0cdc9}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;user-select:none}
+.chip input{margin:0}
+.chip.on{background:#e8f2ed;border-color:#b9d8c9;color:var(--accent2);font-weight:700}
+.chips-cell{white-space:nowrap}
+.chips-cell .chip{margin-inline-end:6px}
+.adm-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;padding:14px 16px 0}
+.adm-form label{font-weight:600;font-size:13px;display:block}
+.adm-form input,.adm-form select{width:100%;margin-top:6px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;background:#fbfcfd}
+.adm-form label.adm-check{display:flex;align-items:center;gap:8px;font-weight:600;padding-top:22px}
+.adm-form label.adm-check input{width:auto;margin:0}
+.block .chips{padding:0 16px 12px}
+#admFormBlock .chips + p{margin-top:10px}
+#report > .block > h3 + .adm-form{padding-top:14px}
+#admSave{padding:10px 20px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer}
+#admSave:disabled{opacity:.6;cursor:default}
+#admNew{padding:9px 16px;border:0;border-radius:10px;background:var(--accent);color:#fff;font:inherit;font-weight:700;cursor:pointer}

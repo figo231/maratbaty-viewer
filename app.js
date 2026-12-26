@@ -1,7 +1,7 @@
 (function () {
   var cfg = window.MARATBATY_CONFIG || {};
   var TOKEN_KEY = 'maratbaty.token';
-  var state = { token: null, data: null, revision: null, activeReport: null, timer: null, role: null, att: {} };
+  var state = { token: null, data: null, revision: null, activeReport: null, timer: null, role: null, att: {}, admin: null };
 
   function $(id) { return document.getElementById(id); }
 
@@ -77,10 +77,11 @@
     tabs.innerHTML = '';
     $('report').innerHTML = '';
 
-    if (!reports.length) {
+    if (!reports.length && state.role !== 'owner') {
       $('empty').hidden = false;
       return;
     }
+    if (!reports.length) $('empty').hidden = true;
     $('empty').hidden = true;
 
     if (!state.activeReport || !reports.some(function (r) { return r.key === state.activeReport; })) {
@@ -98,6 +99,24 @@
       });
       tabs.appendChild(b);
     });
+
+    if (state.role === 'owner') {
+      var ab = document.createElement('button');
+      ab.className = 'tab';
+      ab.textContent = 'الإدارة';
+      ab.setAttribute('aria-selected', String(state.activeReport === '__admin'));
+      ab.addEventListener('click', function () {
+        state.activeReport = '__admin';
+        render(state.data);
+      });
+      tabs.appendChild(ab);
+    }
+
+    if (state.activeReport === '__admin' && state.role === 'owner') {
+      $('report').innerHTML = '';
+      renderAdmin(payload);
+      return;
+    }
 
     var active = reports.filter(function (r) { return r.key === state.activeReport; })[0];
     (active.branches || []).forEach(function (blk) {
@@ -162,6 +181,163 @@
     var d = new Date();
     var p = function (n) { return String(n).padStart(2, '0'); };
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+
+  var ROLE_AR = { owner: 'مالك', viewer: 'مدير — عرض', entry: 'مدخل حضور' };
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function adminMsg(t, bad) {
+    var el = $('admMsg');
+    if (!el) return;
+    el.textContent = t || '';
+    el.className = bad ? 'err' : 'ok';
+  }
+
+  function renderAdmin(payload) {
+    var allBranches = (payload && payload.branches) || [];
+    var allReports = ((payload && payload.reports) || []).map(function (r) { return { key: r.key, title: r.title || r.key }; });
+    state.admin = state.admin || { rows: null, form: null, err: '' };
+    var A = state.admin;
+
+    if (!A.rows) {
+      $('report').innerHTML = '<div class="block"><p class="muted">بيحمّل…</p></div>';
+      rpc('owner_managers', { p_session: state.token })
+        .then(function (rows) { A.rows = rows || []; render(state.data); })
+        .catch(function (e) {
+          $('report').innerHTML = '<div class="block"><p class="err">' +
+            (String(e.code || '').indexOf('not_owner') >= 0 ? 'الحساب ده مش مالك.' : 'مش قادر أجيب اليوزرات.') + '</p></div>';
+        });
+      return;
+    }
+
+    var f = A.form;
+    var h = '<div class="block"><h3>اليوزرات (' + A.rows.length + ')</h3><div class="tablewrap"><table><thead><tr>' +
+      '<th>المستخدم</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>التقارير</th><th>الحالة</th><th></th>' +
+      '</tr></thead><tbody>' +
+      A.rows.map(function (r) {
+        var nb = (r.branches || []).length ? r.branches.join('، ') : 'كل الفروع';
+        var nr = (r.reports || []).length ? r.reports.length + ' تقرير' : 'كل التقارير';
+        return '<tr><td><b>' + esc(r.username) + '</b>' + (r.has_mcp ? ' <span class="tiny muted">MCP</span>' : '') +
+          (r.has_password ? '' : ' <span class="tiny err">من غير باسورد</span>') + '</td>' +
+          '<td>' + esc(r.display_name || '') + '</td>' +
+          '<td>' + esc(ROLE_AR[r.role] || r.role || '') + '</td>' +
+          '<td class="tiny">' + esc(nb) + '</td>' +
+          '<td class="tiny">' + esc(nr) + '</td>' +
+          '<td class="tiny">' + (r.active ? 'مفعّل' : '<span class="err">موقوف</span>') + '</td>' +
+          '<td><button class="ghost" data-adm-edit="' + esc(r.username) + '">تعديل</button></td></tr>';
+      }).join('') +
+      '</tbody></table></div>' +
+      '<p style="margin:12px 0 0"><button id="admNew">+ يوزر جديد</button></p></div>';
+
+    h += '<div class="block" id="admFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.username ? 'تعديل: ' + esc(f.username) : 'يوزر جديد') + '</h3>';
+    if (f) {
+      h += '<div class="adm-form">' +
+        '<label>اسم المستخدم<input id="admU" value="' + esc(f.username || '') + '"' + (f.username ? ' disabled' : '') + ' autocapitalize="none"></label>' +
+        '<label>الاسم الظاهر<input id="admD" value="' + esc(f.display_name || '') + '"></label>' +
+        '<label>كلمة السر<input id="admP" type="password" autocomplete="new-password" placeholder="' + (f.username ? 'سيبه فاضي عشان تفضل زي ما هي' : 'مطلوبة ليوزر جديد') + '"></label>' +
+        '<label>الدور<select id="admR">' +
+          ['owner', 'viewer', 'entry'].map(function (k) {
+            return '<option value="' + k + '"' + ((f.role || 'viewer') === k ? ' selected' : '') + '>' + ROLE_AR[k] + '</option>';
+          }).join('') + '</select></label>' +
+        '<label class="adm-check"><input type="checkbox" id="admA"' + (f.active !== false ? ' checked' : '') + '> مفعّل</label>' +
+        '</div>';
+      h += '<p class="tiny muted" style="margin:10px 0 4px">الفروع المسموحة (من غير اختيار = كل الفروع)</p><div class="chips">' +
+        allBranches.map(function (b) {
+          var on = (f.branches || []).indexOf(b) >= 0;
+          return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="admB" value="' + esc(b) + '"' + (on ? ' checked' : '') + '> ' + esc(b) + '</label>';
+        }).join('') + '</div>';
+      h += '<p class="tiny muted" style="margin:10px 0 4px">التقارير المسموحة (من غير اختيار = كل التقارير)</p><div class="chips">' +
+        allReports.map(function (r) {
+          var on = (f.reports || []).indexOf(r.key) >= 0;
+          return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="admRp" value="' + esc(r.key) + '"' + (on ? ' checked' : '') + '> ' + esc(r.title) + '</label>';
+        }).join('') + '</div>';
+      h += '<div style="display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap">' +
+        '<button id="admSave">حفظ</button>' +
+        '<button id="admCancel" class="ghost">إلغاء</button>' +
+        (f.username ? '<button id="admDel" class="ghost danger">حذف اليوزر</button>' : '') +
+        '<span id="admMsg" class="muted"></span></div>';
+    }
+    h += '</div>';
+    $('report').innerHTML = h;
+
+    var newBtn = $('admNew');
+    if (newBtn) newBtn.addEventListener('click', function () {
+      state.admin.form = { username: '', display_name: '', role: 'viewer', branches: [], reports: [], active: true };
+      render(state.data);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-adm-edit]'), function (b) {
+      b.addEventListener('click', function () {
+        var u = b.getAttribute('data-adm-edit');
+        var row = state.admin.rows.filter(function (r) { return r.username === u; })[0] || {};
+        state.admin.form = {
+          username: row.username, display_name: row.display_name || '', role: row.role || 'viewer',
+          branches: row.branches || [], reports: row.reports || [], active: row.active !== false
+        };
+        render(state.data);
+      });
+    });
+    var cancel = $('admCancel');
+    if (cancel) cancel.addEventListener('click', function () { state.admin.form = null; render(state.data); });
+    var save = $('admSave');
+    if (save) save.addEventListener('click', saveManager);
+    var del = $('admDel');
+    if (del) del.addEventListener('click', deleteManager);
+  }
+
+  function pick(sel) {
+    return Array.prototype.map.call(document.querySelectorAll(sel + ':checked'), function (i) { return i.value; });
+  }
+
+  function saveManager() {
+    var f = state.admin.form;
+    if (!f) return;
+    var u = f.username || $('admU').value.trim().toLowerCase();
+    var body = {
+      p_session: state.token,
+      p_username: u,
+      p_password: $('admP').value || null,
+      p_display_name: $('admD').value.trim(),
+      p_branches: pick('.admB'),
+      p_reports: pick('.admRp'),
+      p_active: $('admA').checked,
+      p_role: $('admR').value
+    };
+    var btn = $('admSave');
+    btn.disabled = true;
+    adminMsg('بيحفظ…');
+    rpc('owner_manager_upsert', body)
+      .then(function () {
+        state.admin.form = null;
+        state.admin.rows = null;
+        render(state.data);
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        var c = String(e.code || '');
+        if (c.indexOf('password_required') >= 0) adminMsg('لازم تحط كلمة سر لليوزر الجديد', true);
+        else if (c.indexOf('bad_username') >= 0) adminMsg('اسم المستخدم لازم 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true);
+        else if (c.indexOf('not_owner') >= 0) adminMsg('الحساب ده مش مالك.', true);
+        else adminMsg('مش قادر أحفظ — جرب تاني', true);
+      });
+  }
+
+  function deleteManager() {
+    var f = state.admin.form;
+    if (!f || !f.username) return;
+    if (!window.confirm('تحذف اليوزر "' + f.username + '"؟ مش هيقدر يدخل تاني.')) return;
+    adminMsg('بيحذف…');
+    rpc('owner_manager_delete', { p_session: state.token, p_username: f.username })
+      .then(function () { state.admin.form = null; state.admin.rows = null; render(state.data); })
+      .catch(function (e) {
+        var c = String(e.code || '');
+        adminMsg(c.indexOf('cannot_delete_self') >= 0 ? 'مش تقدر تحذف حسابك أنت' : 'مش قادر أحذف — جرب تاني', true);
+      });
   }
 
   function renderEntry(data) {
