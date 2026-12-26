@@ -4,7 +4,7 @@
   var state = {
     token: null, tab: 'users', rows: null, form: null, branches: [],
     backups: null, employees: null, empForm: null, empQuery: '', msg: '',
-    tx: null, txForm: null, txF: null, att: null, attForm: null, attF: null
+    tx: null, txForm: null, txF: null, att: null, attForm: null, attF: null, perms: {}, me: null
   };
   function $(id) { return document.getElementById(id); }
   function esc(v) {
@@ -18,6 +18,8 @@
     ['payroll', 'كشف المرتبات'], ['receipts', 'كشف الاستلام'], ['batches', 'الدفعات'],
     ['settings', 'الإعدادات'], ['managers', 'اليوزرات']
   ];
+  var LVL = { none: 0, view: 1, edit: 2, delete: 3 };
+  var TAB_PERM = { payroll: 'payroll', receipts: 'receipts', batches: 'batches', backups: 'settings' };
   var LVL_AR = { none: 'ممنوع', view: 'عرض بس', edit: 'إضافة وتعديل', delete: 'حذف كمان' };
   var REPORTS = [
     ['payroll', 'كشف المرتبات'], ['summary', 'ملخص الفروع'], ['employees', 'تفاصيل الموظفين'],
@@ -57,6 +59,14 @@
     el.className = bad ? 'err' : 'ok';
   }
 
+  function lvl(tab) {
+    if (state.me && state.me.role === 'owner') return 3;
+    var key = TAB_PERM[tab] || tab;
+    var p = (state.perms || {})[key];
+    return LVL[p] || 0;
+  }
+  function can(tab, need) { return lvl(tab) >= (LVL[need] || 0); }
+
   function handleErr(e, fallback) {
     var c = String(e && e.code || '');
     if (c.indexOf('bad_session') >= 0) {
@@ -71,17 +81,22 @@
   }
 
   function load() {
-    var jobs = [
-      rpc('owner_managers', { p_session: state.token }),
-      rpc('owner_backups', { p_session: state.token }),
-      rpc('owner_employees', { p_session: state.token })
-    ];
-    if (!state.branches.length) jobs.push(loadBranches());
-    return Promise.all(jobs).then(function (r) {
-      state.rows = r[0] || [];
-      state.backups = r[1] || [];
-      state.employees = r[2] || [];
-      render();
+    return rpc('my_perms', { p_token: state.token }).then(function (me) {
+      state.me = me || {};
+      state.perms = (me && me.perms) || {};
+      if (!state.branches.length) state.branches = (me && me.branches) || [];
+      var jobs = [
+        can('managers', 'view') ? rpc('owner_managers', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null),
+        can('backups', 'view') ? rpc('owner_backups', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null),
+        can('employees', 'view') ? rpc('owner_employees', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null)
+      ];
+      if (!state.branches.length) jobs.push(loadBranches());
+      return Promise.all(jobs).then(function (r) {
+        state.rows = r[0];
+        state.backups = r[1];
+        state.employees = r[2];
+        render();
+      });
     }).catch(function (e) {
       var c = String(e.code || '');
       if (c.indexOf('bad_session') >= 0) {
@@ -107,7 +122,14 @@
   }
 
   function render() {
-    var nav = '<nav class="tabs" style="margin:0 0 14px">' + tabBtn('users', 'اليوزرات') + tabBtn('employees', 'الموظفين') + tabBtn('attendance', 'الحضور') + tabBtn('transactions', 'الحركات') + tabBtn('payroll', 'المرتبات') + tabBtn('receipts', 'الاستلام') + tabBtn('batches', 'الدفعات') + tabBtn('backups', 'النسخ الاحتياطية') + '</nav>';
+    var defs = [['users', 'اليوزرات', 'managers'], ['employees', 'الموظفين', 'employees'], ['attendance', 'الحضور', 'attendance'], ['transactions', 'الحركات', 'transactions'], ['payroll', 'المرتبات', 'payroll'], ['receipts', 'الاستلام', 'receipts'], ['batches', 'الدفعات', 'batches'], ['backups', 'النسخ الاحتياطية', 'backups']];
+    var vis = defs.filter(function (d) { return can(d[2], 'view'); });
+    if (!vis.length) {
+      $('screen').innerHTML = '<div class="block"><h3>مفيش صلاحيات</h3><p class="muted" style="padding:12px 16px">الحساب ده مش مسموح له بأي تاب. كلم المالك يحدد صلاحياتك.</p></div>';
+      return;
+    }
+    if (!vis.some(function (d) { return d[0] === state.tab; })) state.tab = vis[0][0];
+    var nav = '<nav class="tabs" style="margin:0 0 14px">' + vis.map(function (d) { return tabBtn(d[0], d[1]); }).join('') + '</nav>';
     var body;
     if (state.tab === 'employees') body = renderEmployees();
     else if (state.tab === 'attendance') body = renderAttendance();
@@ -481,6 +503,25 @@
     '}';
 
 
+  function gateButtons() {
+    var map = [
+      ['oNew', 'managers', 'edit'], ['oSave', 'managers', 'edit'], ['oDel', 'managers', 'delete'],
+      ['empNew', 'employees', 'edit'], ['eSave', 'employees', 'edit'], ['eDel', 'employees', 'delete'],
+      ['attNew', 'attendance', 'edit'], ['atSave', 'attendance', 'edit'], ['atDel', 'attendance', 'delete'],
+      ['txNew', 'transactions', 'edit'], ['txSave', 'transactions', 'edit'], ['txDel', 'transactions', 'delete'],
+      ['oBackup', 'backups', 'edit']
+    ];
+    map.forEach(function (m) {
+      var el = document.getElementById(m[0]);
+      if (el && !can(m[1], m[2])) { el.style.display = 'none'; }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-edit]'), function (b) { if (!can('managers', 'edit')) b.style.display = 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (b) { if (!can('employees', 'edit')) b.style.display = 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-att]'), function (b) { if (!can('attendance', 'edit')) b.style.display = 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-tx]'), function (b) { if (!can('transactions', 'edit')) b.style.display = 'none'; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) { if (!can('backups', 'edit')) b.style.display = 'none'; });
+  }
+
   function labelize() {
     Array.prototype.forEach.call(document.querySelectorAll('.tablewrap.cards'), function (wrap) {
       var ths = Array.prototype.map.call(wrap.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
@@ -652,6 +693,7 @@
     if ($('atDel')) $('atDel').addEventListener('click', delAtt);
 
     if ($('oBackup')) $('oBackup').addEventListener('click', doBackup);
+    gateButtons();
     Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) {
       b.addEventListener('click', function () { doRestore(b.getAttribute('data-restore')); });
     });
@@ -848,10 +890,6 @@
     $('login-msg').textContent = '';
     rpc('manager_login', { p_username: $('username').value.trim(), p_password: $('password').value })
       .then(function (res) {
-        if ((res.role || 'viewer') !== 'owner') {
-          $('login-msg').textContent = 'الحساب ده مش مالك — الشاشة دي للمالك بس.';
-          return;
-        }
         state.token = res.token;
         sessionStorage.setItem(TOKEN_KEY, res.token);
         showMain();
