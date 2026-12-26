@@ -104,7 +104,10 @@
       } else if (c.indexOf('not_owner') >= 0) {
         $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">الحساب ده مش مالك — الشاشة دي للمالك بس.</p></div>';
       } else {
-        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">مش قادر أجيب البيانات — جرب تحديث.</p></div>';
+        var detail = String((e && (e.code || e.message)) || e || '');
+        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">مش قادر أجيب البيانات — جرب تحديث.' +
+          (detail ? '<br><span class="tiny muted">تفصيل: ' + esc(detail.slice(0, 200)) + '</span>' : '') + '</p></div>';
+        console.error('load failed', e);
       }
     });
   }
