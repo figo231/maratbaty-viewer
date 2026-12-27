@@ -2,39 +2,51 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>مرتباتي — الإدارة</title>
-<link rel="stylesheet" href="styles.css?v=57">
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="owner.css?v=60">
 </head>
 <body>
-<div id="app">
-  <section id="login" class="card login">
-    <h1>مرتباتي — الإدارة</h1>
-    <p class="muted">دخول المالك</p>
-    <form id="login-form" autocomplete="on">
-      <label>اسم المستخدم<input id="username" name="username" autocapitalize="none" autocomplete="username" required></label>
-      <label>كلمة السر<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit" id="login-btn">دخول</button>
-      <p id="login-msg" class="err" role="alert"></p>
-    </form>
-  </section>
 
-  <section id="main" hidden>
-    <header class="topbar">
-      <div>
-        <strong>الإدارة</strong>
-        <span id="who" class="muted"></span>
+<section id="login" class="login-wrap">
+  <form id="login-form" class="login-card" novalidate>
+    <div class="mark">م</div>
+    <h1>مرتباتي — الإدارة</h1>
+    <p class="sub">دخول المالك أو أي حد عنده صلاحية إدخال.</p>
+    <label class="fld"><span>اسم المستخدم</span>
+      <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label class="fld"><span>كلمة السر</span>
+      <input id="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p id="login-msg" class="login-msg" role="alert"></p>
+    <button id="login-btn" class="btn primary block" type="submit">دخول</button>
+  </form>
+</section>
+
+<div id="main" hidden>
+  <header class="topbar">
+    <div class="top-row">
+      <div class="brand"><span class="mark">م</span>مرتباتي<span class="tag">الإدارة</span></div>
+      <div class="top-actions">
+        <span id="who"></span>
+        <button id="refresh" class="btn icon" title="تحديث" aria-label="تحديث">↻</button>
+        <button id="logout" class="btn icon" title="خروج" aria-label="خروج">⎋</button>
       </div>
-      <div class="actions">
-        <a class="ghost" href="index.html" style="text-decoration:none;padding:7px 12px;border:1px solid #e2e8ef;border-radius:9px">التقارير</a>
-        <button id="refresh" class="ghost">تحديث</button>
-        <button id="logout" class="ghost">خروج</button>
-      </div>
-    </header>
-    <main id="screen" class="report"></main>
-  </section>
+    </div>
+    <nav id="tabs" class="tabs" aria-label="الأقسام"></nav>
+  </header>
+  <main class="wrap">
+    <div id="oMsg" class="msg" role="status" aria-live="polite"></div>
+    <div id="screen"></div>
+  </main>
 </div>
-<script src="config.js?v=57"></script>
-<script src="owner.js?v=57"></script>
+
+<div id="sheetRoot"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="owner.js?v=60"></script>
 </body>
 </html>
