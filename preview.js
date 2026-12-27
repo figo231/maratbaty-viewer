@@ -1,6 +1,7 @@
 /* معاينة الشكل بس — بيانات وهمية، مفيش أي اتصال بالسيرفر */
 (function () {
   sessionStorage.setItem('maratbaty.owner.token', 'preview');
+  window.MARATBATY_CONFIG = { SUPABASE_URL: 'https://preview.invalid', ANON_KEY: 'preview' };
   var BR = ['كافيه', 'اداب', 'بيطري', 'تمريض', 'ملاعب', 'الشركة'];
   var NAMES = ['عبدالباقي محمد', 'مريم سعيد', 'محمد اشرف', 'حسن علي', 'سارة ابراهيم', 'كريم فتحي', 'نادية سمير', 'احمد جمال'];
   var emps = NAMES.map(function (n, i) {
