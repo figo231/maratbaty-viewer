@@ -81,7 +81,12 @@
 
   /* ---------------- السيرفر ---------------- */
   function rpc(name, body) {
-    return fetch(cfg.SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/' + name, {
+    var base = String(cfg.SUPABASE_URL || '').replace(/\/$/, '');
+    if (!base) {
+      var e0 = new Error('no_config'); e0.code = 'no_config';
+      return Promise.reject(e0);
+    }
+    return fetch(base + '/rest/v1/rpc/' + name, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'apikey': cfg.ANON_KEY, 'Authorization': 'Bearer ' + cfg.ANON_KEY },
       body: JSON.stringify(body || {})
@@ -164,6 +169,8 @@
         showLogin('الجلسة انتهت، ادخل تاني.');
       } else if (c.indexOf('not_owner') >= 0) {
         $('screen').innerHTML = '<div class="card empty"><b>الشاشة دي للمالك بس</b>الحساب اللي داخل مش مالك.</div>';
+      } else if (String(e && e.code || '') === 'no_config') {
+        $('screen').innerHTML = '<div class="card empty"><b>ملف الإعدادات مش محمّل</b>اتأكد إن config.js موجود جنب owner.html.</div>';
       } else {
         var detail = String((e && (e.code || e.message)) || e || '');
         $('screen').innerHTML = '<div class="card empty"><b>مش قادر أجيب البيانات</b>جرب تحديث الصفحة.' +
