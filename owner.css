@@ -200,7 +200,7 @@ tr.total td{background:#f1f7f5;font-weight:800}
   .table-wrap.cards tr{border-bottom:1px solid var(--line);padding:11px 13px}
   .table-wrap.cards tr:last-child{border-bottom:0}
   .table-wrap.cards td{border:0;padding:3px 0;white-space:normal;text-align:right}
-  .table-wrap.cards td[data-label]:before{content:attr(data-label);display:inline-block;min-width:74px;color:var(--muted);font-weight:700;font-size:12px}
+  .table-wrap.cards td[data-label]:before{content:attr(data-label);display:inline-block;min-width:80px;margin-inline-end:8px;color:var(--muted);font-weight:700;font-size:12px}
   .table-wrap.cards td.name{font-size:15px}
   .table-wrap.cards td:last-child{padding-top:9px}
   .sheet{border-radius:16px 16px 0 0;max-height:94vh}
