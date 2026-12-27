@@ -657,7 +657,7 @@
       '<div class="s-none">لسه<b class="num">' + counts.none + '</b></div>' +
     '</div>';
 
-    return head + filterCard.replace('</div></div>' , '</div>' + sum + '</div>') +
+    return head + filterCard + '<div class="card mt">' + sum + '</div>' +
       (state.att === null
         ? '<div class="card empty mt">بيحمّل…</div>'
         : (people.length
