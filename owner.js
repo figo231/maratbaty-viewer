@@ -1,32 +1,85 @@
+/* مرتباتي — شاشة الإدارة (نسخة الويب)
+   نفس ترتيب البرنامج على الكمبيوتر: نفس التابات، نفس ترتيب الإدخال في كل فورم.
+   كل الحساب على السيرفر (Supabase)، الصلاحيات بتتحقق على مستوى الدالة نفسها. */
 (function () {
+  'use strict';
+
   var cfg = window.MARATBATY_CONFIG || {};
   var TOKEN_KEY = 'maratbaty.owner.token';
+
   var state = {
-    token: null, tab: 'users', rows: null, form: null, branches: [],
-    backups: null, employees: null, empForm: null, empQuery: '', msg: '',
-    tx: null, txForm: null, txF: null, att: null, attForm: null, attF: null, perms: {}, me: null
+    token: null, tab: 'employees', me: null, perms: {}, branches: [], rev: null,
+    rows: null, backups: null, employees: null, payload: null,
+    empQuery: '', empBranch: '', empShow: 'active',
+    attDate: null, attBranch: '', attQuery: '', att: null, attLoading: false,
+    txMonth: null, txType: '', tx: null, txLoading: false,
+    form: null, empForm: null, txForm: null, attForm: null,
+    msg: '', msgBad: false, busy: '', user: '', payloadLoading: false, payloadTries: 0
   };
+
+  var ROLE_AR = { owner: 'مالك', viewer: 'مدير — عرض', entry: 'مدخل حضور' };
+  var LVL = { none: 0, view: 1, edit: 2, delete: 3 };
+  var LVL_AR = { none: 'ممنوع', view: 'عرض بس', edit: 'إضافة وتعديل', delete: 'حذف كمان' };
+  var TAB_PERM = { payroll: 'payroll', receipts: 'receipts', batches: 'batches', backups: 'settings' };
+
+  /* نفس أسماء وتاب البرنامج على الكمبيوتر — اليوزرات في الآخر لأنها إعداد مالك */
+  var TABS = [
+    ['employees', 'الموظفين'],
+    ['attendance', 'حضور النهاردة'],
+    ['transactions', 'الحركات'],
+    ['payroll', 'كشف المرتبات'],
+    ['receipts', 'كشف الاستلام'],
+    ['batches', 'الدفعات'],
+    ['backups', 'الإعدادات'],
+    ['managers', 'اليوزرات']
+  ];
+
+  var TX_AR = { loan: 'سلفة', bonus: 'مكافأة', overtime: 'يوم إضافي', penalty: 'جزاء', payment: 'دفعة مرتب', dayDeduction: 'خصم جزء من يوم' };
+  var TX_KEYS = ['loan', 'bonus', 'overtime', 'penalty', 'payment', 'dayDeduction'];
+  var ATT_AR = { present: 'حاضر', absent: 'غياب', leave: 'إجازة', exempt: 'معفى' };
+  var ATT_KEYS = ['present', 'absent', 'leave', 'exempt'];
+  var ATT_CLS = { present: 'p', absent: 'a', leave: 'l', exempt: 'e' };
+
+  /* ---------------- أدوات ---------------- */
   function $(id) { return document.getElementById(id); }
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
     });
   }
-  var ROLE_AR = { owner: 'مالك', viewer: 'مدير — عرض', entry: 'مدخل حضور' };
-  var TABS = [
-    ['employees', 'الموظفين'], ['attendance', 'الحضور'], ['transactions', 'الحركات'],
-    ['payroll', 'كشف المرتبات'], ['receipts', 'كشف الاستلام'], ['batches', 'الدفعات'],
-    ['settings', 'الإعدادات'], ['managers', 'اليوزرات']
-  ];
-  var LVL = { none: 0, view: 1, edit: 2, delete: 3 };
-  var TAB_PERM = { payroll: 'payroll', receipts: 'receipts', batches: 'batches', backups: 'settings' };
-  var LVL_AR = { none: 'ممنوع', view: 'عرض بس', edit: 'إضافة وتعديل', delete: 'حذف كمان' };
-  var REPORTS = [
-    ['payroll', 'كشف المرتبات'], ['summary', 'ملخص الفروع'], ['employees', 'تفاصيل الموظفين'],
-    ['attendance', 'الحضور اليومي'], ['receipts', 'كشف الاستلام'], ['batches', 'الدفعات والمتبقي'],
-    ['compare', 'مقارنة بالشهر اللي فات']
-  ];
+  function num(v) { var x = Number(String(v == null ? '' : v).replace(/[^\d.-]/g, '')); return isFinite(x) ? x : 0; }
+  function money(v) {
+    var n = Number(v) || 0;
+    return n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  }
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function todayISO() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function thisMonth() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); }
+  function daysAgo(n) {
+    var d = new Date(); d.setDate(d.getDate() - n);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+  function fmtDate(iso) { if (!iso) return '—'; var p = String(iso).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso; }
+  function fmtWhen(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('ar-EG') + ' · ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  }
+  var DAYS = ['الأحد', 'الاتنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  function dayName(iso) {
+    var p = String(iso || '').split('-');
+    if (p.length !== 3) return '';
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return DAYS[d.getDay()] || '';
+  }
+  function toast(t) {
+    var el = $('toast'); if (!el) return;
+    el.textContent = t; el.classList.add('on');
+    clearTimeout(el._t); el._t = setTimeout(function () { el.classList.remove('on'); }, 2200);
+  }
 
+  /* ---------------- السيرفر ---------------- */
   function rpc(name, body) {
     return fetch(cfg.SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/' + name, {
       method: 'POST',
@@ -52,32 +105,38 @@
   function showMain() { $('login').hidden = true; $('main').hidden = false; }
 
   function setMsg(t, bad) {
-    state.msg = t || '';
-    var el = $('oMsg');
-    if (!el) return;
+    state.msg = t || ''; state.msgBad = !!bad;
+    var el = $('oMsg'); if (!el) return;
     el.textContent = state.msg;
-    el.className = bad ? 'err' : 'ok';
+    el.className = 'msg ' + (bad ? 'err' : 'ok');
   }
 
   function lvl(tab) {
     if (state.me && state.me.role === 'owner') return 3;
     var key = TAB_PERM[tab] || tab;
-    var p = (state.perms || {})[key];
-    return LVL[p] || 0;
+    return LVL[(state.perms || {})[key]] || 0;
   }
   function can(tab, need) { return lvl(tab) >= (LVL[need] || 0); }
 
   function handleErr(e, fallback) {
-    var c = String(e && e.code || '');
+    var c = String((e && e.code) || '');
     if (c.indexOf('bad_session') >= 0) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      state.token = null;
+      sessionStorage.removeItem(TOKEN_KEY); state.token = null;
       showLogin('الجلسة انتهت (يمكن دخلت من جهاز تاني)، ادخل تاني.');
       return true;
     }
-    if (c.indexOf('not_owner') >= 0) { setMsg('الحساب ده مش مالك.', true); return true; }
+    if (c.indexOf('not_owner') >= 0) { setMsg('الحساب ده مش مسموح له.', true); return true; }
     setMsg(fallback || 'مش قادر أحفظ — جرب تاني', true);
     return false;
+  }
+
+  function loadBranches() {
+    return rpc('manager_pull', { p_token: state.token }).then(function (d) {
+      var p = (d && d.payload) || {};
+      if ((p.branches || []).length) state.branches = p.branches.slice();
+      state.payload = p;
+      if (!state.employees && p.employees && p.employees.length) state.employees = p.employees.map(function (e) { return { id: e.id, emp: e }; });
+    }).catch(function () {});
   }
 
   function load() {
@@ -85,294 +144,43 @@
       state.me = me || {};
       state.perms = (me && me.perms) || {};
       if (!state.branches.length) state.branches = (me && me.branches) || [];
+      var who = $('who');
+      var nm = state.me.display_name || state.me.username || state.user || '';
+      if (who) who.textContent = nm + (state.me.role ? ' · ' + (ROLE_AR[state.me.role] || state.me.role) : '');
       var jobs = [
         can('managers', 'view') ? rpc('owner_managers', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null),
         can('backups', 'view') ? rpc('owner_backups', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null),
         can('employees', 'view') ? rpc('owner_employees', { p_session: state.token }).catch(function () { return []; }) : Promise.resolve(null)
       ];
-      if (!state.branches.length) jobs.push(loadBranches());
+      if (!state.branches.length || !state.employees) jobs.push(loadBranches());
       return Promise.all(jobs).then(function (r) {
-        state.rows = r[0];
-        state.backups = r[1];
-        state.employees = r[2];
+        state.rows = r[0]; state.backups = r[1]; state.employees = r[2] || state.employees;
         render();
       });
     }).catch(function (e) {
-      var c = String(e.code || '');
+      var c = String(e && e.code || '');
       if (c.indexOf('bad_session') >= 0) {
-        sessionStorage.removeItem(TOKEN_KEY); state.token = null; showLogin('الجلسة انتهت، ادخل تاني.');
+        sessionStorage.removeItem(TOKEN_KEY); state.token = null;
+        showLogin('الجلسة انتهت، ادخل تاني.');
       } else if (c.indexOf('not_owner') >= 0) {
-        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">الحساب ده مش مالك — الشاشة دي للمالك بس.</p></div>';
+        $('screen').innerHTML = '<div class="card empty"><b>الشاشة دي للمالك بس</b>الحساب اللي داخل مش مالك.</div>';
       } else {
         var detail = String((e && (e.code || e.message)) || e || '');
-        $('screen').innerHTML = '<div class="block"><p class="err" style="padding:12px 16px">مش قادر أجيب البيانات — جرب تحديث.' +
-          (detail ? '<br><span class="tiny muted">تفصيل: ' + esc(detail.slice(0, 200)) + '</span>' : '') + '</p></div>';
+        $('screen').innerHTML = '<div class="card empty"><b>مش قادر أجيب البيانات</b>جرب تحديث الصفحة.' +
+          (detail ? '<div class="tiny muted" style="margin-top:6px">تفصيل: ' + esc(detail.slice(0, 200)) + '</div>' : '') + '</div>';
         console.error('load failed', e);
       }
     });
   }
 
-  function loadBranches() {
-    return rpc('manager_pull', { p_token: state.token }).then(function (d) {
-      var p = (d && d.payload) || {};
-      state.branches = (p.branches || []).slice();
-      state.payload = p;
-    }).catch(function () {});
-  }
-
-  function tabBtn(key, label) {
-    return '<button class="tab" data-tab="' + key + '" aria-selected="' + (state.tab === key) + '">' + label + '</button>';
-  }
-
-  function render() {
-    if (!state.attF) {
-      var d0 = new Date();
-      var pz = function (n) { return String(n).padStart(2, '0'); };
-      state.attF = { from: d0.getFullYear() + '-' + pz(d0.getMonth() + 1) + '-01',
-                     to: d0.getFullYear() + '-' + pz(d0.getMonth() + 1) + '-' + pz(d0.getDate()), branch: '' };
-    }
-    if (!state.txF) state.txF = { month: thisMonth(), type: '' };
-
-    var defs = [['users', 'اليوزرات', 'managers'], ['employees', 'الموظفين', 'employees'], ['attendance', 'الحضور', 'attendance'], ['transactions', 'الحركات', 'transactions'], ['payroll', 'المرتبات', 'payroll'], ['receipts', 'الاستلام', 'receipts'], ['batches', 'الدفعات', 'batches'], ['backups', 'النسخ الاحتياطية', 'backups']];
-    var vis = defs.filter(function (d) { return can(d[2], 'view'); });
-    if (!vis.length) {
-      $('screen').innerHTML = '<div class="block"><h3>مفيش صلاحيات</h3><p class="muted" style="padding:12px 16px">الحساب ده مش مسموح له بأي تاب. كلم المالك يحدد صلاحياتك.</p></div>';
-      return;
-    }
-    if (!vis.some(function (d) { return d[0] === state.tab; })) state.tab = vis[0][0];
-    var nav = '<nav class="tabs" style="margin:0 0 14px">' + vis.map(function (d) { return tabBtn(d[0], d[1]); }).join('') + '</nav>';
-    var body;
-    if (state.tab === 'employees') body = renderEmployees();
-    else if (state.tab === 'attendance') body = renderAttendance();
-    else if (state.tab === 'transactions') body = renderTx();
-    else if (state.tab === 'payroll') body = renderReport('payroll');
-    else if (state.tab === 'receipts') body = renderReport('receipts');
-    else if (state.tab === 'batches') body = renderReport('batches');
-    else if (state.tab === 'backups') body = renderBackups();
-    else body = renderUsers();
-    $('screen').innerHTML = nav + body;
-    wire();
-    labelize();
-    mountSheet();
-    if (state.tab === 'attendance' && state.att === null && state.attLoading !== true) {
-      state.attLoading = true;
-      setTimeout(function () { loadAtt().then(function () { state.attLoading = false; }); }, 400);
-    }
-    if (state.tab === 'transactions' && state.tx === null && state.txLoading !== true) {
-      state.txLoading = true;
-      setTimeout(function () { loadTx().then(function () { state.txLoading = false; }); }, 400);
-    }
-    if (state.msg) setMsg(state.msg);
-  }
-
-  /* ---------- users ---------- */
-  function renderUsers() {
-    var rows = state.rows || [];
-    var h = '<div class="block"><h3>اليوزرات (' + rows.length + ')</h3><div class="tablewrap cards"><table><thead><tr>' +
-      '<th>المستخدم</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>التقارير</th><th>الحالة</th><th>آخر دخول</th><th></th>' +
-      '</tr></thead><tbody>' +
-      (rows.length ? rows.map(function (r) {
-        var nb = (r.branches || []).length ? r.branches.join('، ') : 'كل الفروع';
-        var pm = r.perms || {};
-        var canEdit = TABS.filter(function (t) { return (pm[t[0]] === 'edit' || pm[t[0]] === 'delete'); }).map(function (t) { return t[1]; });
-        var nr = canEdit.length ? ('يعدل: ' + canEdit.join('، ')) : 'عرض فقط';
-        return '<tr><td><b>' + esc(r.username) + '</b>' + (r.has_mcp ? ' <span class="tiny muted">Claude</span>' : '') +
-          (r.has_password ? '' : ' <span class="tiny err">من غير باسورد</span>') + '</td>' +
-          '<td>' + esc(r.display_name || '') + '</td>' +
-          '<td>' + esc(ROLE_AR[r.role] || r.role || '') + '</td>' +
-          '<td class="tiny">' + esc(nb) + '</td>' +
-          '<td class="tiny">' + esc(nr) + '</td>' +
-          '<td class="tiny">' + (r.active
-            ? '<span style="display:inline-block;background:#e8f2ed;color:#0b563f;border-radius:999px;padding:2px 10px;font-weight:700">يدخل عادي</span>'
-            : '<span style="display:inline-block;background:#fdeceb;color:#b3261e;border-radius:999px;padding:2px 10px;font-weight:700">موقوف — مش بيدخل</span>') + '</td>' +
-          '<td class="tiny">' + (r.last_login_at ? new Date(r.last_login_at).toLocaleDateString('ar-EG') : '—') + '</td>' +
-          '<td><button class="ghost" data-edit="' + esc(r.username) + '">تعديل</button></td></tr>';
-      }).join('') : '<tr><td colspan="8" class="muted">مفيش يوزرات</td></tr>') +
-      '</tbody></table></div>' +
-      '<p style="margin:12px 16px"><button id="oNew">+ يوزر جديد</button></p></div>';
-
-    var f = state.form;
-    h += '<div class="block" id="oFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.username ? 'تعديل: ' + esc(f.username) : 'يوزر جديد') + '</h3>';
-    if (f) {
-      h += '<div class="adm-form">' +
-        '<label>اسم المستخدم<input id="oU" value="' + esc(f.username || '') + '"' + (f.username ? ' disabled' : '') + ' autocapitalize="none" placeholder="حروف إنجليزي صغيرة وأرقام"></label>' +
-        '<label>الاسم الظاهر<input id="oD" value="' + esc(f.display_name || '') + '"></label>' +
-        '<label>كلمة السر<input id="oP" type="password" autocomplete="new-password" placeholder="' + (f.username ? 'سيبه فاضي = تفضل زي ما هي' : 'مطلوبة لليوزر الجديد') + '"></label>' +
-        '<label>الدور<select id="oR">' +
-          ['viewer', 'entry', 'owner'].map(function (k) {
-            return '<option value="' + k + '"' + ((f.role || 'viewer') === k ? ' selected' : '') + '>' + ROLE_AR[k] + '</option>';
-          }).join('') + '</select></label>' +
-        '<label class="adm-check"><input type="checkbox" id="oA"' + (f.active !== false ? ' checked' : '') + '> مفعّل</label>' +
-        '</div>';
-      h += '<p class="tiny muted" style="margin:12px 16px 4px">الفروع المسموحة — من غير اختيار = كل الفروع</p><div class="chips">' +
-        (state.branches || []).map(function (b) {
-          var on = (f.branches || []).indexOf(b) >= 0;
-          return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="oB" value="' + esc(b) + '"' + (on ? ' checked' : '') + '> ' + esc(b) + '</label>';
-        }).join('') + '</div>';
-      h += '<p class="tiny muted" style="margin:12px 16px 4px">صلاحيات التابات — لكل تاب اختار المستوى</p>' +
-        '<div style="padding:0 16px"><div class="tablewrap"><table><thead><tr><th>التاب</th><th>المستوى</th></tr></thead><tbody>' +
-        TABS.map(function (t) {
-          var cur = (f.perms || {})[t[0]] || 'none';
-          return '<tr><td class="tiny">' + esc(t[1]) + '</td><td>' +
-            '<select class="permSel" data-tabkey="' + t[0] + '" style="padding:6px 8px;border:1px solid #e2e8ef;border-radius:8px;font:inherit">' +
-            Object.keys(LVL_AR).map(function (k) {
-              return '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + LVL_AR[k] + '</option>';
-            }).join('') + '</select></td></tr>';
-        }).join('') + '</tbody></table></div></div>';
-      h += '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
-        '<button id="oSave">حفظ</button>' +
-        '<button id="oCancel" class="ghost">إلغاء</button>' +
-        (f.username ? '<button id="oDel" class="ghost danger">حذف اليوزر</button>' : '') +
-        '<span id="oMsg" class="muted"></span></div>';
-    }
-    h += '</div>';
-    return h;
-  }
-
-  /* ---------- employees ---------- */
-  function money(v) {
-    var n = Number(v) || 0;
-    return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
-  }
-
-  function renderEmployees() {
-    var list = (state.employees || []).filter(function (e) {
-      if (!state.empQuery) return true;
-      var q = state.empQuery.trim();
-      var emp = e.emp || {};
-      return (emp.name || '').indexOf(q) >= 0 || (emp.job || '').indexOf(q) >= 0 || (emp.branch || '').indexOf(q) >= 0;
-    });
-
-    var h = '<div class="block"><h3>الموظفين (' + (state.employees || []).length + ')</h3>' +
-      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
-      '<input id="empQ" placeholder="دور على اسم أو وظيفة أو فرع" value="' + esc(state.empQuery) + '" style="flex:1;min-width:200px;padding:9px 10px;border:1px solid #e2e8ef;border-radius:9px;font:inherit">' +
-      '<button id="empNew">+ موظف جديد</button></div>' +
-      '<div class="tablewrap cards"><table><thead><tr>' +
-      '<th>الموظف</th><th>الوظيفة</th><th>الفرع</th><th>الأجر</th><th>الوردية</th><th>الحالة</th><th></th>' +
-      '</tr></thead><tbody>' +
-      (list.length ? list.map(function (e) {
-        var m = e.emp || {};
-        var wage = (m.wageType === 'daily') ? (money(m.dailyRate) + ' يومية') : (money(m.basic) + ' أساسي');
-        return '<tr><td><b>' + esc(m.name || '') + '</b>' + (m.phone ? '<div class="tiny muted">' + esc(m.phone) + '</div>' : '') + '</td>' +
-          '<td class="tiny">' + esc(m.job || '') + '</td>' +
-          '<td class="tiny">' + esc(m.branch || '') + '</td>' +
-          '<td class="tiny">' + esc(wage) + '</td>' +
-          '<td class="tiny">' + esc(m.shift || '') + '</td>' +
-          '<td class="tiny">' + (m.active === false
-            ? '<span style="display:inline-block;background:#fdeceb;color:#b3261e;border-radius:999px;padding:2px 10px;font-weight:700">موقوف</span>'
-            : '<span style="display:inline-block;background:#e8f2ed;color:#0b563f;border-radius:999px;padding:2px 10px;font-weight:700">شغّال</span>') + '</td>' +
-          '<td><button class="ghost" data-emp="' + esc(e.id) + '">تعديل</button></td></tr>';
-      }).join('') : '<tr><td colspan="7" class="muted">مفيش موظفين مطابقين</td></tr>') +
-      '</tbody></table></div></div>';
-
-    var f = state.empForm;
-    h += '<div class="block" id="empFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل: ' + esc(f.name || '') : 'موظف جديد') + '</h3>';
-    if (f) {
-      h += '<div class="adm-form">' +
-        '<label>الاسم *<input id="eName" value="' + esc(f.name || '') + '"></label>' +
-        '<label>الوظيفة<input id="eJob" value="' + esc(f.job || '') + '"></label>' +
-        '<label>الفرع<select id="eBranch">' +
-          ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
-            return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
-          })).join('') + '</select></label>' +
-        '<label>نوع الأجر<select id="eWage">' +
-          '<option value="monthly"' + ((f.wageType || 'monthly') !== 'daily' ? ' selected' : '') + '>شهري (أساسي)</option>' +
-          '<option value="daily"' + (f.wageType === 'daily' ? ' selected' : '') + '>يومية</option></select></label>' +
-        '<label>الأساسي الشهري<input id="eBasic" type="number" step="0.01" value="' + esc(f.basic || 0) + '"></label>' +
-        '<label>أجر اليوم<input id="eDaily" type="number" step="0.01" value="' + esc(f.dailyRate || 0) + '"></label>' +
-        '<label>الوردية<input id="eShift" value="' + esc(f.shift || '') + '"></label>' +
-        '<label>التليفون<input id="ePhone" value="' + esc(f.phone || '') + '"></label>' +
-        '<label>تاريخ التعيين<input id="eHire" type="date" value="' + esc(f.hireDate || '') + '"></label>' +
-        '<label>آخر يوم<input id="eLast" type="date" value="' + esc(f.lastDay || '') + '"></label>' +
-        '<label class="adm-check"><input type="checkbox" id="eActive"' + (f.active !== false ? ' checked' : '') + '> شغّال</label>' +
-        '</div>' +
-        '<label style="display:block;padding:0 16px"><span class="tiny muted">ملاحظات</span>' +
-        '<input id="eNotes" value="' + esc(f.notes || '') + '" style="width:100%;margin-top:6px;padding:9px 10px;border:1px solid #e2e8ef;border-radius:9px;font:inherit"></label>' +
-        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
-        '<button id="eSave">حفظ الموظف</button>' +
-        '<button id="eCancel" class="ghost">إلغاء</button>' +
-        (f.id ? '<button id="eDel" class="ghost danger">حذف الموظف</button>' : '') +
-        '<span id="oMsg" class="muted"></span></div>';
-    }
-    h += '</div>';
-    return h;
-  }
-
-
-  /* ---------- read-only reports from payload ---------- */
-  function renderReport(key) {
-    var p = state.payload || {};
-    var reports = p.reports || [];
-    var rep = reports.filter(function (r) { return r.key === key; })[0];
-    if (!rep) {
-      return '<div class="block"><h3>التقرير مش متاح</h3><p class="muted" style="padding:12px 16px">مفيش بيانات للتقرير ده — يمكن البرنامج على الديسك توب لسه مرفعش، أو الحساب مش مسموح له.</p></div>';
-    }
-    var h = '<div class="block"><h3>' + esc(rep.title || key) + '</h3>' +
-      '<p class="tiny muted" style="padding:8px 16px 0">عرض فقط — التعديل بيتعمل من تابات الموظفين/الحضور/الحركات أو من البرنامج.</p></div>';
-    (rep.branches || []).forEach(function (blk) {
-      var t = '<div class="block"><h3>' + esc(blk.branch || '') + '</h3><div class="tablewrap"><table><thead><tr>';
-      (blk.columns || []).forEach(function (c) { t += '<th>' + esc(c) + '</th>'; });
-      t += '</tr></thead><tbody>';
-      (blk.rows || []).forEach(function (row) {
-        t += '<tr>';
-        row.forEach(function (cell) { t += '<td class="tiny">' + esc(cell == null ? '' : cell) + '</td>'; });
-        t += '</tr>';
-      });
-      if (blk.totals && blk.totals.length) {
-        t += '<tr class="total">';
-        blk.totals.forEach(function (cell) { t += '<td class="tiny">' + esc(cell == null ? '' : cell) + '</td>'; });
-        t += '</tr>';
-      }
-      t += '</tbody></table></div></div>';
-      h += t;
-    });
-    if (!(rep.branches || []).length) h += '<div class="block"><p class="muted" style="padding:12px 16px">مفيش صفوف.</p></div>';
-    return h;
-  }
-
-  /* ---------- backups ---------- */
-  function renderBackups() {
-    var bk = state.backups;
-    return '<div class="block"><h3>النسخ الاحتياطية</h3>' +
-      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' +
-      (bk === null ? '<tr><td colspan="5" class="muted">بيحمّل…</td></tr>' :
-        (bk.length ? bk.map(function (b) {
-          var d = new Date(b.created_at);
-          var ds = d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-          return '<tr><td class="tiny">' + esc(ds) + '</td><td class="tiny">' + esc(b.label || '') + '</td>' +
-            '<td class="tiny">' + (b.employees == null ? '—' : b.employees) + '</td>' +
-            '<td class="tiny">' + (b.revision == null ? '—' : b.revision) + '</td>' +
-            '<td><button class="ghost" data-restore="' + b.id + '">رجّع النسخة دي</button></td></tr>';
-        }).join('') : '<tr><td colspan="5" class="muted">مفيش نسخ لسه</td></tr>')) +
-      '</tbody></table></div>' +
-      '<p style="margin:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
-      '<button id="oBackup">+ نسخة دلوقتي</button><span id="oMsg" class="muted"></span></p></div>';
-  }
-
-
-  /* ---------- transactions (سلف/مكافآت/جزاء/إضافي/دفعات) ---------- */
-  var TX_AR = { loan: 'سلفة', bonus: 'مكافأة', overtime: 'يوم إضافي', penalty: 'جزاء', payment: 'دفعة مرتب', dayDeduction: 'خصم يوم' };
-  var ATT_AR = { present: 'حاضر', leave: 'إجازة', absent: 'غياب', exempt: 'معفى' };
-
-  function thisMonth() {
-    var d = new Date();
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-  }
-
-  function empName(id) {
-    var row = (state.employees || []).filter(function (e) { return e.id === id; })[0];
-    return row ? (row.emp || {}).name || id : id;
-  }
-
   function loadTx() {
-    if (!state.txF) state.txF = { month: thisMonth(), type: '' };
-    state.tx = null;
-    render();
-    return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month })
+    state.tx = null; render();
+    var body = { p_session: state.token, p_month: state.txMonth || thisMonth() };
+    return rpc('owner_transactions', body)
       .then(function (rows) { state.tx = rows || []; render(); })
       .catch(function (e) {
         return new Promise(function (res) { setTimeout(res, 1200); }).then(function () {
-          return rpc('owner_transactions', { p_session: state.token, p_month: state.txF.month });
+          return rpc('owner_transactions', body);
         }).then(function (rows) { state.tx = rows || []; render(); })
           .catch(function (e2) {
             state.tx = []; render();
@@ -381,78 +189,20 @@
       });
   }
 
-  function renderTx() {
-    var all = state.tx || [];
-    var list = all.filter(function (t) { return !state.txF.type || (t.tx || {}).type === state.txF.type; });
-    var total = list.reduce(function (a, t) { return a + (Number((t.tx || {}).amount) || 0); }, 0);
-
-    var h = '<div class="block"><h3>الحركات — ' + esc(state.txF.month) + ' (' + list.length + ')</h3>' +
-      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
-      '<label class="tiny muted">الشهر<input id="txMonth" type="month" value="' + esc(state.txF.month) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
-      '<label class="tiny muted">النوع<select id="txType" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px">' +
-      '<option value="">الكل</option>' +
-      Object.keys(TX_AR).map(function (k) {
-        return '<option value="' + k + '"' + (state.txF.type === k ? ' selected' : '') + '>' + TX_AR[k] + '</option>';
-      }).join('') + '</select></label>' +
-      '<button id="txNew">+ حركة جديدة</button>' +
-      '<span class="tiny muted">الإجمالي: ' + money(total) + '</span>' +
-      '<span id="oMsg" class="muted"></span></div>' +
-      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>الفرع</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
-      (state.tx === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
-        (list.length ? list.map(function (t) {
-          var m = t.tx || {};
-          return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
-            '<td class="tiny">' + esc(t.name || empName(m.employeeId)) + '</td>' +
-            '<td class="tiny">' + esc(TX_AR[m.type] || m.type || '') + '</td>' +
-            '<td class="tiny num">' + money(m.amount) + '</td>' +
-            '<td class="tiny">' + esc(m.branch || '') + '</td>' +
-            '<td class="tiny">' + esc(m.note || '') + '</td>' +
-            '<td><button class="ghost" data-tx="' + esc(t.id) + '">تعديل</button></td></tr>';
-        }).join('') : '<tr><td colspan="7" class="muted">مفيش حركات في الشهر ده</td></tr>')) +
-      '</tbody></table></div></div>';
-
-    var f = state.txForm;
-    h += '<div class="block" id="txFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حركة' : 'حركة جديدة') + '</h3>';
-    if (f) {
-      h += '<div class="adm-form">' +
-        '<label>الموظف<select id="txEmp">' + (state.employees || []).map(function (e) {
-          return '<option value="' + esc(e.id) + '"' + (f.employeeId === e.id ? ' selected' : '') + '>' + esc((e.emp || {}).name || '') + '</option>';
-        }).join('') + '</select></label>' +
-        '<label>النوع<select id="txT">' + Object.keys(TX_AR).map(function (k) {
-          return '<option value="' + k + '"' + ((f.type || 'loan') === k ? ' selected' : '') + '>' + TX_AR[k] + '</option>';
-        }).join('') + '</select></label>' +
-        '<label>المبلغ<input id="txAmt" type="number" step="0.01" value="' + esc(f.amount || '') + '"></label>' +
-        '<label>التاريخ<input id="txDate" type="date" value="' + esc(f.date || '') + '"></label>' +
-        '<label>الفرع<select id="txBr">' + ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
-          return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
-        })).join('') + '</select></label>' +
-        '<label>ملاحظة<input id="txNote" value="' + esc(f.note || '') + '"></label>' +
-        '</div>' +
-        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
-        '<button id="txSave">حفظ</button><button id="txCancel" class="ghost">إلغاء</button>' +
-        (f.id ? '<button id="txDel" class="ghost danger">حذف</button>' : '') +
-        '<span id="oMsg" class="muted"></span></div>';
+  function loadAtt(silent) {
+    if (!silent) { state.att = null; render(); }
+    var d = state.attDate || todayISO();
+    var body = { p_session: state.token, p_from: d, p_to: d, p_branch: '' };
+    if (!(state.employees && state.employees.length)) {
+      rpc('owner_attendance', { p_session: state.token, p_from: daysAgo(21), p_to: d, p_branch: '' })
+        .then(function (rows) { state.attRecent = rows || []; render(); })
+        .catch(function () {});
     }
-    h += '</div>';
-    return h;
-  }
-
-  /* ---------- attendance ---------- */
-  function loadAtt() {
-    if (!state.attF) {
-      var d = new Date();
-      var p = function (n) { return String(n).padStart(2, '0'); };
-      var from = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-01';
-      var to = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
-      state.attF = { from: from, to: to, branch: '' };
-    }
-    state.att = null;
-    render();
-    return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch })
+    return rpc('owner_attendance', body)
       .then(function (rows) { state.att = rows || []; render(); })
       .catch(function (e) {
         return new Promise(function (res) { setTimeout(res, 1200); }).then(function () {
-          return rpc('owner_attendance', { p_session: state.token, p_from: state.attF.from, p_to: state.attF.to, p_branch: state.attF.branch });
+          return rpc('owner_attendance', body);
         }).then(function (rows) { state.att = rows || []; render(); })
           .catch(function (e2) {
             state.att = []; render();
@@ -461,344 +211,251 @@
       });
   }
 
-  function renderAttendance() {
-    var list = state.att || [];
-    var h = '<div class="block"><h3>الحضور (' + list.length + ')</h3>' +
-      '<div style="display:flex;gap:10px;align-items:center;padding:12px 16px;flex-wrap:wrap">' +
-      '<label class="tiny muted">من<input id="attFrom" type="date" value="' + esc(state.attF.from) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
-      '<label class="tiny muted">لـ<input id="attTo" type="date" value="' + esc(state.attF.to) + '" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px"></label>' +
-      '<label class="tiny muted">الفرع<select id="attBr" style="display:block;margin-top:4px;padding:8px;border:1px solid #e2e8ef;border-radius:8px">' +
-      '<option value="">كل الفروع</option>' + (state.branches || []).map(function (b) {
-        return '<option value="' + esc(b) + '"' + (state.attF.branch === b ? ' selected' : '') + '>' + esc(b) + '</option>';
-      }).join('') + '</select></label>' +
-      '<button id="attNew">+ تسجيل حضور</button>' +
-      '<span id="oMsg" class="muted"></span></div>' +
-      '<div class="tablewrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th><th>ملاحظة</th><th></th></tr></thead><tbody>' +
-      (state.att === null ? '<tr><td colspan="7" class="muted">بيحمّل…</td></tr>' :
-        (list.length ? list.slice(0, 400).map(function (a) {
-          var m = a.att || {};
-          return '<tr><td class="tiny">' + esc(m.date || '') + '</td>' +
-            '<td class="tiny">' + esc(a.name || empName(m.employeeId)) + '</td>' +
-            '<td class="tiny">' + esc(m.branch || '') + '</td>' +
-            '<td class="tiny">' + esc(ATT_AR[m.status] || m.status || '') + '</td>' +
-            '<td class="tiny">' + esc(m.arrival || '') + '</td>' +
-            '<td class="tiny">' + esc(m.note || '') + '</td>' +
-            '<td><button class="ghost" data-att="' + esc(a.id) + '">تعديل</button></td></tr>';
-        }).join('') : '<tr><td colspan="7" class="muted">مفيش حضور في الفترة دي</td></tr>')) +
-      '</tbody></table></div></div>';
+  /* ---------------- الرسم ---------------- */
+  function tabNav(vis) {
+    return vis.map(function (t) {
+      var on = t[0] === state.tab;
+      return '<button data-act="tab" data-tab="' + t[0] + '"' + (on ? ' class="on" aria-current="page"' : '') + '>' + esc(t[1]) + '</button>';
+    }).join('');
+  }
 
-    var f = state.attForm;
-    h += '<div class="block" id="atFormBlock"' + (f ? '' : ' hidden') + '><h3>' + (f && f.id ? 'تعديل حضور' : 'تسجيل حضور') + '</h3>';
-    if (f) {
-      h += '<div class="adm-form">' +
-        '<label>الموظف<select id="atEmp">' + (state.employees || []).map(function (e) {
-          return '<option value="' + esc(e.id) + '"' + (f.employeeId === e.id ? ' selected' : '') + '>' + esc((e.emp || {}).name || '') + '</option>';
-        }).join('') + '</select></label>' +
-        '<label>التاريخ<input id="atDate" type="date" value="' + esc(f.date || '') + '"></label>' +
-        '<label>الحالة<select id="atStatus">' + Object.keys(ATT_AR).map(function (k) {
-          return '<option value="' + k + '"' + ((f.status || 'present') === k ? ' selected' : '') + '>' + ATT_AR[k] + '</option>';
-        }).join('') + '</select></label>' +
-        '<label>وقت الحضور<input id="atArr" type="time" value="' + esc(f.arrival || '') + '"></label>' +
-        '<label>الفرع<select id="atBr2">' + ['<option value="">—</option>'].concat((state.branches || []).map(function (b) {
-          return '<option value="' + esc(b) + '"' + ((f.branch || '') === b ? ' selected' : '') + '>' + esc(b) + '</option>';
-        })).join('') + '</select></label>' +
-        '<label>ملاحظة<input id="atNote" value="' + esc(f.note || '') + '"></label>' +
-        '</div>' +
-        '<div style="display:flex;gap:10px;align-items:center;margin:14px 16px 16px;flex-wrap:wrap">' +
-        '<button id="atSave">حفظ</button><button id="atCancel" class="ghost">إلغاء</button>' +
-        (f.id ? '<button id="atDel" class="ghost danger">حذف</button>' : '') +
-        '<span id="oMsg" class="muted"></span></div>';
+  function render() {
+    if (!state.token) return;
+    if (!state.attDate) state.attDate = todayISO();
+    if (!state.txMonth) state.txMonth = thisMonth();
+
+    var vis = TABS.filter(function (t) { return can(t[0], 'view'); });
+    if (!vis.length) {
+      $('tabs').innerHTML = '';
+      $('screen').innerHTML = '<div class="card empty"><b>مفيش صلاحيات</b>الحساب ده مش مسموح له بأي تاب. كلم المالك يحدد صلاحياتك.</div>';
+      return;
     }
-    h += '</div>';
-    return h;
+    if (!vis.some(function (t) { return t[0] === state.tab; })) state.tab = vis[0][0];
+    $('tabs').innerHTML = tabNav(vis);
+
+    var body;
+    if (state.tab === 'employees') body = renderEmployees();
+    else if (state.tab === 'attendance') body = renderAttendance();
+    else if (state.tab === 'transactions') body = renderTx();
+    else if (state.tab === 'payroll') body = renderReport('payroll');
+    else if (state.tab === 'receipts') body = renderReport('receipts');
+    else if (state.tab === 'batches') body = renderReport('batches');
+    else if (state.tab === 'backups') body = renderSettings();
+    else body = renderUsers();
+    $('screen').innerHTML = body;
+
+    if (state.msg) setMsg(state.msg, state.msgBad);
+
+    if (state.tab === 'attendance' && state.att === null && !state.attLoading) {
+      state.attLoading = true;
+      setTimeout(function () { loadAtt().then(function () { state.attLoading = false; }); }, 250);
+    }
+    if (state.tab === 'transactions' && state.tx === null && !state.txLoading) {
+      state.txLoading = true;
+      setTimeout(function () { loadTx().then(function () { state.txLoading = false; }); }, 250);
+    }
+    if ((state.tab === 'payroll' || state.tab === 'receipts' || state.tab === 'batches') &&
+        !state.payload && !state.payloadLoading && state.payloadTries < 3) {
+      state.payloadLoading = true; state.payloadTries++;
+      loadBranches().then(function () { state.payloadLoading = false; render(); });
+    }
   }
 
-
-  var SHEET_CSS = '.sheet-overlay{position:fixed;inset:0;background:rgba(16,32,48,.45);display:flex;align-items:flex-end;justify-content:center;z-index:60;overflow:auto}' +
-    '.sheet-box{background:#fff;width:100%;max-width:760px;border-radius:16px 16px 0 0;max-height:92vh;overflow:auto;-webkit-overflow-scrolling:touch}' +
-    '.sheet-box .block{border:0;border-radius:0;box-shadow:none}' +
-    '.sheet-close{position:sticky;top:0;display:flex;justify-content:flex-end;padding:8px 12px;background:#fff;border-bottom:1px solid #e2e8ef;z-index:2}' +
-    '.sheet-close button{border:1px solid #e2e8ef;background:#fff;border-radius:9px;padding:7px 12px;font:inherit;cursor:pointer}' +
-    '@media(min-width:700px){.sheet-overlay{align-items:center}.sheet-box{border-radius:16px;max-height:88vh}}' +
-    '@media(max-width:640px){' +
-      'html,body{overflow-x:hidden}' +
-      '#app{max-width:100%;padding:10px}' +
-      '.tabs{overflow-x:auto;flex-wrap:nowrap;min-width:0}' +
-      '.block{max-width:100%}' +
-      '.tablewrap{overflow-x:auto;max-width:100%}' +
-      '.tablewrap.cards table{display:block}' +
-      '.tablewrap.cards thead{display:none}' +
-      '.tablewrap.cards tbody{display:block}' +
-      '.tablewrap.cards tr{display:block;border-bottom:1px solid #e2e8ef;padding:10px 12px}' +
-      '.tablewrap.cards td{display:block;border:0;padding:3px 0;white-space:normal;text-align:right}' +
-      '.tablewrap.cards td:last-child{padding-top:8px}' +
-      '.tablewrap.cards td[data-label]:before{content:attr(data-label) ": ";color:#6b7a8c;font-weight:700}' +
-      '.adm-form{padding:0 12px}' +
-      '.sheet-box{padding-bottom:env(safe-area-inset-bottom)}' +
-    '}';
-
-
-  function gateButtons() {
-    var map = [
-      ['oNew', 'managers', 'edit'], ['oSave', 'managers', 'edit'], ['oDel', 'managers', 'delete'],
-      ['empNew', 'employees', 'edit'], ['eSave', 'employees', 'edit'], ['eDel', 'employees', 'delete'],
-      ['attNew', 'attendance', 'edit'], ['atSave', 'attendance', 'edit'], ['atDel', 'attendance', 'delete'],
-      ['txNew', 'transactions', 'edit'], ['txSave', 'transactions', 'edit'], ['txDel', 'transactions', 'delete'],
-      ['oBackup', 'backups', 'edit']
-    ];
-    map.forEach(function (m) {
-      var el = document.getElementById(m[0]);
-      if (el && !can(m[1], m[2])) { el.style.display = 'none'; }
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-edit]'), function (b) { if (!can('managers', 'edit')) b.style.display = 'none'; });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (b) { if (!can('employees', 'edit')) b.style.display = 'none'; });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-att]'), function (b) { if (!can('attendance', 'edit')) b.style.display = 'none'; });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-tx]'), function (b) { if (!can('transactions', 'edit')) b.style.display = 'none'; });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) { if (!can('backups', 'edit')) b.style.display = 'none'; });
+  /* ---------------- الشيت (فورم) ---------------- */
+  function sheetOpen(title, bodyHtml, footHtml) {
+    var root = $('sheetRoot');
+    root.innerHTML =
+      '<div class="sheet-overlay">' +
+        '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+          '<div class="sheet-head"><h2>' + esc(title) + '</h2>' +
+            '<button class="btn icon" data-close="1" aria-label="إغلاق">✕</button></div>' +
+          '<div class="sheet-body">' + bodyHtml + '</div>' +
+          '<div class="sheet-foot">' + footHtml + '</div>' +
+        '</div>' +
+      '</div>';
+    var ov = root.querySelector('.sheet-overlay');
+    ov.addEventListener('click', function (ev) { if (ev.target === ov) closeSheet(); });
+    root.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', closeSheet); });
+    var first = root.querySelector('.sheet-body input:not([type=hidden]),.sheet-body select');
+    if (first) setTimeout(function () { try { first.focus({ preventScroll: true }); } catch (e) {} }, 60);
   }
-
-  function labelize() {
-    Array.prototype.forEach.call(document.querySelectorAll('.tablewrap.cards'), function (wrap) {
-      var ths = Array.prototype.map.call(wrap.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
-      Array.prototype.forEach.call(wrap.querySelectorAll('tbody tr'), function (tr) {
-        Array.prototype.forEach.call(tr.children, function (td, i) {
-          var lbl = ths[i] || '';
-          if (lbl) td.setAttribute('data-label', lbl);
-        });
-      });
-    });
-  }
-
-  function ensureCss() {
-    if (document.getElementById('sheetCss')) return;
-    var st = document.createElement('style');
-    st.id = 'sheetCss';
-    st.textContent = SHEET_CSS;
-    document.head.appendChild(st);
-  }
-
   function closeSheet() {
-    var o = document.querySelector('.sheet-overlay');
-    if (o) o.parentNode.removeChild(o);
-    state.form = null;
-    state.empForm = null;
-    state.txForm = null;
-    state.attForm = null;
-    state.msg = '';
+    var root = $('sheetRoot'); if (root) root.innerHTML = '';
+    state.form = null; state.empForm = null; state.txForm = null; state.attForm = null;
+    state.busy = '';
     render();
   }
 
-  function mountSheet() {
-    ensureCss();
-    var old = document.querySelector('.sheet-overlay');
-    if (old) old.parentNode.removeChild(old);
-    var id = null;
-    if (state.form) id = 'oFormBlock';
-    else if (state.empForm) id = 'empFormBlock';
-    else if (state.txForm) id = 'txFormBlock';
-    else if (state.attForm) id = 'atFormBlock';
-    if (!id) return;
-    var el = document.getElementById(id);
-    if (!el) return;
-    var overlay = document.createElement('div');
-    overlay.className = 'sheet-overlay';
-    var box = document.createElement('div');
-    box.className = 'sheet-box';
-    var bar = document.createElement('div');
-    bar.className = 'sheet-close';
-    var btn = document.createElement('button');
-    btn.textContent = 'إغلاق ✕';
-    btn.addEventListener('click', closeSheet);
-    bar.appendChild(btn);
-    el.removeAttribute('hidden');
-    box.appendChild(bar);
-    box.appendChild(el);
-    overlay.appendChild(box);
-    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) closeSheet(); });
-    document.body.appendChild(overlay);
+  /* ---------------- تسجيل الدخول ---------------- */
+  function startPoll() {
+    if (startPoll._t) clearInterval(startPoll._t);
+    rpc('manager_revision', { p_token: state.token }).then(function (rev) { state.rev = String(rev); }).catch(function () {});
+    startPoll._t = setInterval(function () {
+      if (!state.token) return;
+      rpc('manager_revision', { p_token: state.token }).then(function (rev) {
+        if (String(rev) !== String(state.rev)) {
+          state.rev = String(rev);
+          load();
+          if (state.tab === 'attendance') loadAtt();
+          if (state.tab === 'transactions') loadTx();
+        }
+      }).catch(function (e) {
+        if (String(e && e.code || '').indexOf('bad_session') >= 0) {
+          sessionStorage.removeItem(TOKEN_KEY); state.token = null;
+          showLogin('الجلسة انتهت، ادخل تاني.');
+        }
+      });
+    }, 20000);
   }
 
-  /* ---------- wiring ---------- */
-  function wire() {
-    Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
-      b.addEventListener('click', function () {
-        state.tab = b.getAttribute('data-tab');
-        state.msg = '';
-        if (state.tab === 'transactions' && state.tx === null) { loadTx(); return; }
-        if (state.tab === 'attendance' && state.att === null) { loadAtt(); return; }
-        render();
-      });
+  function initLogin() {
+    $('login-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var btn = $('login-btn');
+      btn.disabled = true; $('login-msg').textContent = '';
+      rpc('manager_login', { p_username: $('username').value.trim(), p_password: $('password').value })
+        .then(function (res) {
+          state.token = res.token;
+          state.user = ($('username').value || '').trim();
+          sessionStorage.setItem(TOKEN_KEY, res.token);
+          showMain(); startPoll(); return load();
+        })
+        .catch(function (e) {
+          var c = String(e && e.code || '');
+          if (c.indexOf('bad_login') >= 0) $('login-msg').textContent = 'اسم المستخدم أو كلمة السر غلط.';
+          else if (c.indexOf('too_many_attempts') >= 0) $('login-msg').textContent = 'محاولات كتير — جرب بعد ربع ساعة.';
+          else $('login-msg').textContent = 'مش قادر أدخل دلوقتي. جرب تاني.';
+        })
+        .then(function () { btn.disabled = false; });
     });
 
-    if ($('oNew')) $('oNew').addEventListener('click', function () {
-      state.form = { username: '', display_name: '', role: 'viewer', branches: [], reports: [], perms: rolePerms('viewer'), active: true };
-      render();
+    $('refresh').addEventListener('click', function () {
+      state.msg = ''; setMsg('');
+      load();
+      if (state.tab === 'attendance') loadAtt();
+      if (state.tab === 'transactions') loadTx();
     });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-edit]'), function (b) {
-      b.addEventListener('click', function () {
-        var u = b.getAttribute('data-edit');
-        var row = (state.rows || []).filter(function (r) { return r.username === u; })[0] || {};
-        state.form = {
-          username: row.username, display_name: row.display_name || '', role: row.role || 'viewer',
-          branches: row.branches || [], reports: row.reports || [], perms: row.perms || rolePerms(row.role || 'viewer'), active: row.active !== false
-        };
-        render();
-      });
+    $('logout').addEventListener('click', function () {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem('maratbaty.token');
+      if (startPoll._t) clearInterval(startPoll._t);
+      state.token = null; state.rows = null; state.employees = null; state.backups = null;
+      state.att = null; state.tx = null;
+      showLogin('');
     });
-    if ($('oCancel')) $('oCancel').addEventListener('click', function () { state.form = null; render(); });
-    if ($('oR')) $('oR').addEventListener('change', function () {
-      var preset = rolePerms($('oR').value);
-      Array.prototype.forEach.call(document.querySelectorAll('.permSel'), function (sel) {
-        var k = sel.getAttribute('data-tabkey');
-        sel.value = preset[k] || 'none';
-      });
-    });
-    if ($('oSave')) $('oSave').addEventListener('click', saveUser);
-    if ($('oDel')) $('oDel').addEventListener('click', delUser);
+  }
 
-    if ($('empQ')) {
-      $('empQ').addEventListener('input', function () {
-        state.empQuery = $('empQ').value;
-        var v = state.empQuery;
-        render();
-        var q = $('empQ');
-        if (q) { q.focus(); q.value = v; q.setSelectionRange(v.length, v.length); }
-      });
+  /* ================= الموظفين ================= */
+  function empName(id) {
+    var row = (state.employees || []).filter(function (e) { return e.id === id; })[0];
+    return row ? ((row.emp || {}).name || id) : id;
+  }
+  function empById(id) {
+    return (state.employees || []).filter(function (e) { return e.id === id; })[0] || null;
+  }
+  function branchOpts(cur, allLabel) {
+    var out = allLabel ? '<option value="">' + esc(allLabel) + '</option>' : '';
+    return out + (state.branches || []).map(function (b) {
+      return '<option value="' + esc(b) + '"' + (b === cur ? ' selected' : '') + '>' + esc(b) + '</option>';
+    }).join('');
+  }
+
+  function renderEmployees() {
+    if (!state.employees) {
+      return '<div class="page-head"><div><h1>الموظفين</h1><div class="sub">محتاج صلاحية «الموظفين» عشان تشوف القايمة.</div></div></div>' +
+        '<div class="card empty"><b>مفيش صلاحية عرض</b>كلم المالك يفعّل تاب الموظفين لحسابك.</div>';
     }
-    if ($('empNew')) $('empNew').addEventListener('click', function () {
-      state.empForm = { id: '', name: '', job: '', branch: (state.branches || [])[0] || '', wageType: 'monthly', basic: 0, dailyRate: 0, shift: '', phone: '', hireDate: '', lastDay: '', notes: '', active: true };
-      render();
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-emp]'), function (b) {
-      b.addEventListener('click', function () {
-        var id = b.getAttribute('data-emp');
-        var row = (state.employees || []).filter(function (e) { return e.id === id; })[0];
-        if (!row) return;
-        var m = row.emp || {};
-        state.empForm = {
-          id: id, name: m.name || '', job: m.job || '', branch: m.branch || '',
-          wageType: m.wageType || 'monthly', basic: m.basic || 0, dailyRate: m.dailyRate || 0,
-          shift: m.shift || '', phone: m.phone || '', hireDate: m.hireDate || '',
-          lastDay: m.lastDay || '', notes: m.notes || '', active: m.active !== false
-        };
-        render();
-      });
-    });
-    if ($('eCancel')) $('eCancel').addEventListener('click', function () { state.empForm = null; render(); });
-    if ($('eSave')) $('eSave').addEventListener('click', saveEmp);
-    if ($('eDel')) $('eDel').addEventListener('click', delEmp);
+    var all = state.employees;
+    var q = state.empQuery.trim();
+    var list = all.filter(function (row) {
+      var m = row.emp || {};
+      if (state.empBranch && m.branch !== state.empBranch) return false;
+      if (state.empShow === 'active' && (m.lastDay || m.active === false)) return false;
+      if (state.empShow === 'inactive' && m.active !== false) return false;
+      if (state.empShow === 'left' && !m.lastDay) return false;
+      if (q && ((m.name || '') + ' ' + (m.job || '') + ' ' + (m.phone || '') + ' ' + (m.branch || '')).indexOf(q) < 0) return false;
+      return true;
+    }).sort(function (a, b) { return String((a.emp || {}).name || '').localeCompare(String((b.emp || {}).name || ''), 'ar'); });
 
-    if ($('txMonth')) $('txMonth').addEventListener('change', function () { state.txF.month = $('txMonth').value; loadTx(); });
-    if ($('txType')) $('txType').addEventListener('change', function () { state.txF.type = $('txType').value; render(); });
-    if ($('txNew')) $('txNew').addEventListener('click', function () {
-      state.txForm = { id: '', employeeId: ((state.employees || [])[0] || {}).id || '', type: 'loan', amount: '', date: todayISO(), branch: (state.branches || [])[0] || '', note: '' };
-      render();
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-tx]'), function (b) {
-      b.addEventListener('click', function () {
-        var id = b.getAttribute('data-tx');
-        var row = (state.tx || []).filter(function (t) { return t.id === id; })[0];
-        if (!row) return;
-        state.txForm = Object.assign({}, row.tx, { id: id });
-        render();
-      });
-    });
-    if ($('txCancel')) $('txCancel').addEventListener('click', function () { state.txForm = null; render(); });
-    if ($('txSave')) $('txSave').addEventListener('click', saveTx);
-    if ($('txDel')) $('txDel').addEventListener('click', delTx);
+    var rowsHtml = list.map(function (row) {
+      var m = row.emp || {};
+      var wage = m.wageType === 'daily' ? ('يومية ' + money(m.dailyRate)) : ('أساسي ' + money(m.basic));
+      var st = m.active === false
+        ? '<span class="tag mute">موقوف</span>'
+        : (m.lastDay ? '<span class="tag mute">منتهي ' + esc(fmtDate(m.lastDay)) + '</span>' : '<span class="tag ok">شغّال</span>');
+      return '<tr' + (m.active === false ? ' style="opacity:.7"' : '') + '>' +
+        '<td class="name" data-label="الموظف">' + esc(m.name || '—') +
+          (m.phone ? '<div class="tiny muted num">' + esc(m.phone) + '</div>' : '') + '</td>' +
+        '<td data-label="الوظيفة">' + esc(m.job || '—') + '</td>' +
+        '<td data-label="الفرع">' + esc(m.branch || '—') + '</td>' +
+        '<td data-label="الأجر" class="num">' + esc(wage) + '</td>' +
+        '<td data-label="الوردية">' + esc(m.shift || '—') + '</td>' +
+        '<td data-label="الحالة">' + st + '</td>' +
+        '<td><button class="btn sm" data-act="emp-edit" data-emp="' + esc(row.id) + '">تعديل</button></td>' +
+        '</tr>';
+    }).join('');
 
-    if ($('attFrom')) $('attFrom').addEventListener('change', function () { state.attF.from = $('attFrom').value; loadAtt(); });
-    if ($('attTo')) $('attTo').addEventListener('change', function () { state.attF.to = $('attTo').value; loadAtt(); });
-    if ($('attBr')) $('attBr').addEventListener('change', function () { state.attF.branch = $('attBr').value; loadAtt(); });
-    if ($('attNew')) $('attNew').addEventListener('click', function () {
-      state.attForm = { id: '', employeeId: ((state.employees || [])[0] || {}).id || '', date: todayISO(), status: 'present', arrival: '', branch: (state.branches || [])[0] || '', note: '' };
-      render();
-    });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-att]'), function (b) {
-      b.addEventListener('click', function () {
-        var id = b.getAttribute('data-att');
-        var row = (state.att || []).filter(function (a) { return a.id === id; })[0];
-        if (!row) return;
-        state.attForm = Object.assign({}, row.att, { id: id });
-        render();
-      });
-    });
-    if ($('atCancel')) $('atCancel').addEventListener('click', function () { state.attForm = null; render(); });
-    if ($('atSave')) $('atSave').addEventListener('click', saveAtt);
-    if ($('atDel')) $('atDel').addEventListener('click', delAtt);
-
-    if ($('oBackup')) $('oBackup').addEventListener('click', doBackup);
-    gateButtons();
-    Array.prototype.forEach.call(document.querySelectorAll('[data-restore]'), function (b) {
-      b.addEventListener('click', function () { doRestore(b.getAttribute('data-restore')); });
-    });
+    return '<div class="page-head">' +
+        '<div><h1>الموظفين</h1><div class="sub">' + list.length + ' ظاهر من ' + all.length + ' على النظام</div></div>' +
+        '<div class="toolbar">' + (can('employees', 'edit') ? '<button class="btn primary" data-act="emp-new">+ موظف جديد</button>' : '') + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="filters">' +
+          '<input type="search" data-act="emp-q" placeholder="دور بالاسم أو الوظيفة أو التليفون" value="' + esc(state.empQuery) + '">' +
+          '<select data-act="emp-branch">' + branchOpts(state.empBranch, 'كل الفروع') + '</select>' +
+          '<select data-act="emp-show">' +
+            ['active:الشغالين', 'inactive:الموقوفين', 'left:المنتهيين', 'all:الكل'].map(function (o) {
+              var p = o.split(':');
+              return '<option value="' + p[0] + '"' + (state.empShow === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+            }).join('') +
+          '</select>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card mt">' +
+        '<div class="card-head"><h2>القايمة</h2><span class="count">' + list.length + ' موظف</span></div>' +
+        (list.length
+          ? '<div class="table-wrap cards"><table><thead><tr><th>الموظف</th><th>الوظيفة</th><th>الفرع</th><th>الأجر</th><th>الوردية</th><th>الحالة</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
+          : '<div class="empty"><b>مفيش موظفين بالفلتر ده</b>غيّر البحث أو الفرع أو الحالة</div>') +
+      '</div>';
   }
 
-  function rolePerms(role) {
-    if (role === 'owner') {
-      return { employees: 'delete', attendance: 'delete', transactions: 'delete', payroll: 'view', receipts: 'delete', batches: 'delete', settings: 'delete', managers: 'delete' };
-    }
-    if (role === 'entry') return { attendance: 'edit' };
-    return { employees: 'view', attendance: 'view', transactions: 'view', payroll: 'view', receipts: 'view', batches: 'view', settings: 'view', managers: 'view' };
-  }
-
-  function collectPerms() {
-    var out = {};
-    Array.prototype.forEach.call(document.querySelectorAll('.permSel'), function (sel) {
-      out[sel.getAttribute('data-tabkey')] = sel.value;
-    });
-    return out;
-  }
-
-  function pick(sel) {
-    return Array.prototype.map.call(document.querySelectorAll(sel + ':checked'), function (i) { return i.value; });
-  }
-
-  function saveUser() {
-    var f = state.form;
-    if (!f) return;
-    var u = f.username || ($('oU').value || '').trim().toLowerCase();
-    if (!u) { setMsg('اكتب اسم المستخدم', true); return; }
-    $('oSave').disabled = true;
-    setMsg('بيحفظ…');
-    rpc('owner_manager_upsert', {
-      p_session: state.token, p_username: u,
-      p_password: $('oP').value || null,
-      p_display_name: $('oD').value.trim(),
-      p_branches: pick('.oB'), p_reports: [],
-      p_active: $('oA').checked, p_role: $('oR').value,
-      p_perms: collectPerms()
-    }).then(function () { state.form = null; state.msg = ''; return load(); })
-      .catch(function (e) {
-        $('oSave').disabled = false;
-        var c = String(e.code || '');
-        if (c.indexOf('password_required') >= 0) { setMsg('لازم تحط كلمة سر لليوزر الجديد', true); return; }
-        if (c.indexOf('bad_username') >= 0) { setMsg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true); return; }
-        handleErr(e, 'مش قادر أحفظ — جرب تاني');
-      });
-  }
-
-  function delUser() {
-    var f = state.form;
-    if (!f || !f.username) return;
-    if (!window.confirm('تحذف اليوزر "' + f.username + '"؟ مش هيقدر يدخل تاني.')) return;
-    setMsg('بيحذف…');
-    rpc('owner_manager_delete', { p_session: state.token, p_username: f.username })
-      .then(function () { state.form = null; state.msg = ''; return load(); })
-      .catch(function (e) {
-        var c = String(e.code || '');
-        if (c.indexOf('cannot_delete_self') >= 0) { setMsg('مش تقدر تحذف حسابك أنت', true); return; }
-        handleErr(e, 'مش قادر أحذف — جرب تاني');
-      });
+  function empSheet(id) {
+    var row = id ? empById(id) : null;
+    var m = (row && row.emp) || {};
+    var isNew = !id;
+    var f = state.empForm || {};
+    var v = function (k, d) { return f[k] != null ? f[k] : (m[k] != null ? m[k] : (d == null ? '' : d)); };
+    var body =
+      '<div class="form-grid">' +
+        '<label class="fld wide"><span>الاسم</span><input id="eName" value="' + esc(v('name')) + '"></label>' +
+        '<label class="fld"><span>التليفون</span><input id="ePhone" inputmode="tel" value="' + esc(v('phone')) + '"></label>' +
+        '<label class="fld"><span>الوظيفة</span><input id="eJob" value="' + esc(v('job')) + '"></label>' +
+        '<label class="fld"><span>الفرع الأساسي</span><select id="eBranch">' + branchOpts(v('branch', (state.branches || [])[0] || '')) + '</select></label>' +
+        '<label class="fld"><span>الوردية</span><input id="eShift" placeholder="مثال: صباحي" value="' + esc(v('shift')) + '"></label>' +
+        '<label class="fld"><span>نوع الأجر</span><select id="eWage">' +
+          '<option value="monthly"' + (v('wageType', 'monthly') === 'monthly' ? ' selected' : '') + '>شهري (الأساسي)</option>' +
+          '<option value="daily"' + (v('wageType') === 'daily' ? ' selected' : '') + '>باليوم (سعر يوم ثابت)</option>' +
+        '</select></label>' +
+        '<label class="fld"><span>المرتب الأساسي</span><input id="eBasic" type="number" step="0.01" inputmode="decimal" value="' + esc(v('basic', 0)) + '"></label>' +
+        '<label class="fld"><span>سعر اليوم (للباليوم)</span><input id="eDaily" type="number" step="0.01" inputmode="decimal" value="' + esc(v('dailyRate', 0)) + '"></label>' +
+        '<label class="fld"><span>تاريخ التعيين</span><input id="eHire" type="date" value="' + esc(String(v('hireDate')).slice(0, 10)) + '"></label>' +
+        '<label class="fld"><span>آخر يوم شغل</span><input id="eLast" type="date" value="' + esc(String(v('lastDay')).slice(0, 10)) + '"><span class="hint">لو ساب الشغل — بعده مبيتحسبش في الكشوف</span></label>' +
+        '<label class="check wide"><input type="checkbox" id="eActive"' + (v('active', true) === false ? '' : ' checked') + '> شغّال (شيل العلامة لو موقوف)</label>' +
+        '<label class="fld wide"><span>ملاحظات</span><input id="eNotes" value="' + esc(v('notes')) + '"></label>' +
+      '</div>';
+    var foot = '<button class="btn primary" data-act="emp-save">حفظ الموظف</button>' +
+      '<button class="btn" data-close="1">إلغاء</button>' +
+      (isNew ? '' : '<button class="btn danger" data-act="emp-del" data-emp="' + esc(id) + '">حذف</button>');
+    sheetOpen(isNew ? 'موظف جديد' : 'تعديل: ' + (m.name || ''), body, foot);
+    state.empForm = { id: id || '' };
   }
 
   function saveEmp() {
-    var f = state.empForm;
-    if (!f) return;
+    var id = (state.empForm || {}).id || '';
     var name = ($('eName').value || '').trim();
     if (!name) { setMsg('اسم الموظف مطلوب', true); return; }
     var body = {
-      id: f.id || '',
+      id: id || '',
       name: name,
       job: ($('eJob').value || '').trim(),
       branch: $('eBranch').value || '',
@@ -812,38 +469,317 @@
       notes: ($('eNotes').value || '').trim(),
       active: $('eActive').checked
     };
-    $('eSave').disabled = true;
     setMsg('بيحفظ…');
+    var btn = document.querySelector('[data-act="emp-save"]');
+    if (btn) btn.disabled = true;
     rpc('owner_employee_save', { p_session: state.token, p_employee: body })
-      .then(function () { state.empForm = null; state.msg = 'اتحفظ — هيظهر في البرنامج في ثواني'; return load(); })
+      .then(function () { state.empForm = null; $('sheetRoot').innerHTML = ''; state.msg = 'اتحفظ — هيظهر في البرنامج في ثواني'; return load(); })
       .catch(function (e) {
-        $('eSave').disabled = false;
+        if (btn) btn.disabled = false;
         if (String(e.code || '').indexOf('name_required') >= 0) { setMsg('اسم الموظف مطلوب', true); return; }
         handleErr(e, 'مش قادر أحفظ — جرب تاني');
       });
   }
 
-  function delEmp() {
-    var f = state.empForm;
-    if (!f || !f.id) return;
-    if (!window.confirm('تحذف الموظف "' + (f.name || '') + '"؟ هيتمسح من البرنامج كمان. (ينفع ترجّعه من النسخة الاحتياطية)')) return;
+  function delEmp(id) {
+    if (!id) return;
+    if (!window.confirm('تحذف الموظف "' + empName(id) + '"؟ هيتمسح من البرنامج كمان. (ينفع ترجّعه من النسخة الاحتياطية)')) return;
     setMsg('بيحذف…');
-    rpc('owner_employee_delete', { p_session: state.token, p_id: f.id })
-      .then(function () { state.empForm = null; state.msg = 'اتمسح'; return load(); })
+    rpc('owner_employee_delete', { p_session: state.token, p_id: id })
+      .then(function () { state.empForm = null; $('sheetRoot').innerHTML = ''; state.msg = 'اتمسح'; return load(); })
       .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
   }
 
-  function todayISO() {
-    var d = new Date();
-    var p = function (n) { return String(n).padStart(2, '0'); };
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  /* ================= حضور النهاردة ================= */
+  function attRowsFor(empId, date) {
+    return (state.att || []).filter(function (r) {
+      var m = r.att || {};
+      return m.employeeId === empId && (!date || m.date === date);
+    });
+  }
+
+  function isEmployed(m, date) {
+    if (!m) return false;
+    if (m.active === false) return false;
+    if (m.hireDate && String(m.hireDate).slice(0, 10) > date) return false;
+    if (m.lastDay && String(m.lastDay).slice(0, 10) < date) return false;
+    return true;
+  }
+
+  /* كل الناس المتاحين للإدخال: الموظفين، أو اللي ظهروا في الحضور لو الحساب مش شايف تاب الموظفين */
+  function peopleList() {
+    var out = [];
+    if (state.employees && state.employees.length) {
+      state.employees.forEach(function (row) {
+        var m = row.emp || {};
+        if (m.active === false) return;
+        out.push({ id: row.id, name: m.name || '', branch: m.branch || '' });
+      });
+    } else {
+      var seen = {};
+      (state.attRecent || []).concat(state.att || []).forEach(function (r) {
+        var m = r.att || {};
+        if (!m.employeeId || seen[m.employeeId]) return;
+        seen[m.employeeId] = 1;
+        out.push({ id: m.employeeId, name: r.name || m.employeeId, branch: m.branch || '' });
+      });
+    }
+    return out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
+  }
+
+  /* قايمة الموظفين لحضور اليوم: من تاب الموظفين لو متاح، وإلا من سجلات الحضور نفسها */
+  function attPeople(date) {
+    var out = [];
+    if (state.employees && state.employees.length) {
+      state.employees.forEach(function (row) {
+        var m = row.emp || {};
+        if (!isEmployed(m, date)) return;
+        out.push({ id: row.id, name: m.name || '', job: m.job || '', branch: m.branch || '', shift: m.shift || '' });
+      });
+    } else {
+      var seen = {};
+      (state.attRecent || []).concat(state.att || []).forEach(function (r) {
+        var m = r.att || {};
+        if (!m.employeeId || seen[m.employeeId]) return;
+        seen[m.employeeId] = 1;
+        out.push({ id: m.employeeId, name: r.name || m.employeeId, job: '', branch: m.branch || '', shift: m.shift || '' });
+      });
+    }
+    if (state.attBranch) out = out.filter(function (p) { return p.branch === state.attBranch; });
+    var q = (state.attQuery || '').trim();
+    if (q) out = out.filter(function (p) { return (p.name + ' ' + p.job + ' ' + p.branch).indexOf(q) >= 0; });
+    return out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'ar'); });
+  }
+
+  function renderAttendance() {
+    var date = state.attDate || todayISO();
+    var people = attPeople(date);
+    var edit = can('attendance', 'edit');
+    var del = can('attendance', 'delete');
+
+    var counts = { present: 0, absent: 0, leave: 0, exempt: 0, none: 0 };
+    people.forEach(function (p) {
+      var rows = attRowsFor(p.id, date);
+      var st = rows.length ? ((rows[0].att || {}).status || 'present') : 'none';
+      counts[st] = (counts[st] || 0) + 1;
+    });
+
+    var groups = [];
+    people.forEach(function (p) {
+      var g = groups.filter(function (x) { return x.branch === (p.branch || 'بدون فرع'); })[0];
+      if (!g) { g = { branch: p.branch || 'بدون فرع', list: [] }; groups.push(g); }
+      g.list.push(p);
+    });
+
+    var cards = groups.map(function (g) {
+      var gCounts = { present: 0, absent: 0, leave: 0, exempt: 0, none: 0 };
+      g.list.forEach(function (p) {
+        var rows = attRowsFor(p.id, date);
+        var st = rows.length ? ((rows[0].att || {}).status || 'present') : 'none';
+        gCounts[st] = (gCounts[st] || 0) + 1;
+      });
+      var line = [['present', 'حاضر'], ['absent', 'غياب'], ['leave', 'إجازة'], ['exempt', 'معفى'], ['none', 'لسه']]
+        .filter(function (k) { return gCounts[k[0]]; })
+        .map(function (k) { return gCounts[k[0]] + ' ' + k[1]; }).join(' · ');
+      return '<div class="br-head"><b>' + esc(g.branch) + '</b><span class="br-count">' + g.list.length + ' موظف · ' + esc(line) + '</span></div>' +
+        g.list.map(function (p) { return attCard(p, date, edit, del); }).join('');
+    }).join('');
+
+    return '<div class="page-head">' +
+        '<div><h1>حضور ' + esc(dayName(date)) + ' ' + esc(fmtDate(date)) + '</h1>' +
+          '<div class="sub">دوس على الحالة مرة واحدة وخلاص — بتتحفظ على طول.</div></div>' +
+        '<div class="toolbar">' +
+          '<input type="date" data-act="att-date" value="' + esc(date) + '" style="border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#fff;min-height:42px">' +
+          (edit ? '<button class="btn" data-act="att-new">+ تسجيل حضور يدوي</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="filters" style="padding-bottom:4px">' +
+          '<input type="search" data-act="att-q" placeholder="دور على موظف" value="' + esc(state.attQuery || '') + '">' +
+        '</div>' +
+        '<div class="filters" style="padding-top:0">' +
+          '<div class="chips">' +
+            '<button class="chip' + (state.attBranch ? '' : ' on') + '" data-act="att-branch" data-b="">كل الفروع</button>' +
+            (state.branches || []).map(function (b) {
+              return '<button class="chip' + (state.attBranch === b ? ' on' : '') + '" data-act="att-branch" data-b="' + esc(b) + '">' + esc(b) + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+        '<div class="att-sum">' +
+          '<div class="s-present">حاضر<b class="num">' + counts.present + '</b></div>' +
+          '<div class="s-absent">غياب<b class="num">' + counts.absent + '</b></div>' +
+          '<div class="s-leave">إجازة<b class="num">' + counts.leave + '</b></div>' +
+          '<div class="s-exempt">معفى<b class="num">' + counts.exempt + '</b></div>' +
+          '<div class="s-none">لسه<b class="num">' + counts.none + '</b></div>' +
+        '</div>' +
+      '</div>' +
+      (state.att === null
+        ? '<div class="card empty mt">بيحمّل…</div>'
+        : (people.length
+          ? '<div class="att-list">' + cards + '</div>'
+          : '<div class="card empty mt"><b>مفيش حد هنا</b>غيّر الفرع أو التاريخ، أو اتأكد إن الموظف متعيّن في اليوم ده</div>'));
+  }
+
+  function attCard(p, date, edit, del) {
+    var rows = attRowsFor(p.id, date).slice().sort(function (a, b) { return String(a.id).localeCompare(String(b.id)); });
+    var day = rows.length ? ((rows[0].att || {}).status || '') : '';
+    var btns = ATT_KEYS.map(function (k) {
+      return '<button class="stbtn ' + ATT_CLS[k] + '" data-act="att-status" data-emp="' + esc(p.id) + '" data-s="' + k + '"' +
+        ' aria-pressed="' + (day === k ? 'true' : 'false') + '"' + (edit ? '' : ' disabled') + '>' + ATT_AR[k] + '</button>';
+    }).join('');
+
+    var rowsHtml = rows.map(function (r) {
+      var m = r.att || {};
+      return '<div class="att-row">' +
+        '<select data-act="att-row-branch" data-id="' + esc(r.id) + '"' + (edit ? '' : ' disabled') + '>' + branchOpts(m.branch || p.branch) + '</select>' +
+        (m.status === 'present'
+          ? '<input type="time" data-act="att-time" data-id="' + esc(r.id) + '" value="' + esc(m.arrival || '') + '"' + (edit ? '' : ' disabled') + '>'
+          : '<span class="tiny muted">' + esc(ATT_AR[m.status] || '') + '</span>') +
+        (m.note ? '<span class="tiny muted">' + esc(m.note) + '</span>' : '') +
+        (del ? '<button class="btn sm ghost" data-act="att-del" data-id="' + esc(r.id) + '" title="مسح السجل">✕</button>' : '') +
+        '</div>';
+    }).join('');
+
+    return '<div class="att-card">' +
+      '<div class="att-head">' +
+        '<div><div class="att-name">' + esc(p.name || '—') + '</div>' +
+          '<div class="att-meta">' + [p.job, p.branch, p.shift].filter(Boolean).map(esc).join(' · ') + '</div></div>' +
+        (rows.length > 1 ? '<span class="tag warn">' + rows.length + ' سجلات</span>' : '') +
+      '</div>' +
+      '<div class="stbtns">' + btns + '</div>' +
+      (rowsHtml || '<div class="tiny muted" style="margin-top:8px">لسه ما اتسجلش</div>') +
+      '</div>';
+  }
+
+  function saveAttStatus(empId, status) {
+    var date = state.attDate || todayISO();
+    var row = attRowsFor(empId, date)[0];
+    var p = (state.employees || []).filter(function (e) { return e.id === empId; })[0];
+    var pm = (p && p.emp) || {};
+    var body = (row && String(row.id).indexOf('tmp-') !== 0)
+      ? {
+          id: row.id, employeeId: empId, date: date, status: status,
+          arrival: (row.att || {}).arrival || '', branch: (row.att || {}).branch || pm.branch || '',
+          note: (row.att || {}).note || '', share: (row.att || {}).share || 100,
+          shift: (row.att || {}).shift || '', customStart: (row.att || {}).customStart || ''
+        }
+      : {
+          id: '', employeeId: empId, date: date, status: status, arrival: '',
+          branch: pm.branch || (state.branches || [])[0] || '', note: '', share: 100, shift: '', customStart: ''
+        };
+    if (!body.branch) { setMsg('الموظف ده من غير فرع — حدد فرعه من تاب الموظفين الأول', true); return; }
+
+    /* تحديث فوري في الشاشة، والسيرفر يأكد بعدها */
+    if (row) row.att.status = status;
+    else {
+      state.att = state.att || [];
+      state.att.push({ id: 'tmp-' + empId, att: body, name: (p && pm.name) || empName(empId) });
+    }
+    render();
+    rpc('owner_attendance_save', { p_session: state.token, p_att: body })
+      .then(function () { return loadAtt(true); })
+      .catch(function (e) {
+        handleErr(e, 'مش قادر أحفظ الحضور — جرب تاني');
+        loadAtt(true);
+      });
+  }
+
+  function saveAttField(rowId, patch) {
+    var row = (state.att || []).filter(function (r) { return r.id === rowId; })[0];
+    if (!row) return;
+    var m = row.att || {};
+    var body = {
+      id: rowId, employeeId: m.employeeId, date: m.date, status: m.status,
+      arrival: patch.arrival != null ? patch.arrival : (m.arrival || ''),
+      branch: patch.branch != null ? patch.branch : (m.branch || ''),
+      note: m.note || '', share: m.share || 100, shift: m.shift || '', customStart: m.customStart || ''
+    };
+    rpc('owner_attendance_save', { p_session: state.token, p_att: body })
+      .then(function () { toast('اتحفظ'); return loadAtt(true); })
+      .catch(function (e) { handleErr(e, 'مش قادر أحفظ التعديل'); loadAtt(true); });
+  }
+
+  function delAtt(rowId) {
+    if (!rowId) return;
+    if (!window.confirm('تحذف سجل الحضور ده؟')) return;
+    rpc('owner_attendance_delete', { p_session: state.token, p_id: rowId })
+      .then(function () { state.msg = 'اتمسح'; return loadAtt(true); })
+      .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
+  }
+
+  /* ================= الحركات ================= */
+  function renderTx() {
+    var all = state.tx || [];
+    var list = all.filter(function (t) { return !state.txType || (t.tx || {}).type === state.txType; });
+    var total = list.reduce(function (a, t) { return a + (Number((t.tx || {}).amount) || 0); }, 0);
+
+    var rowsHtml = list.map(function (t) {
+      var m = t.tx || {};
+      return '<tr>' +
+        '<td class="num" data-label="التاريخ">' + esc(fmtDate(m.date)) + '</td>' +
+        '<td class="name" data-label="الموظف">' + esc(t.name || empName(m.employeeId)) + '</td>' +
+        '<td data-label="النوع">' + esc(TX_AR[m.type] || m.type || '') + '</td>' +
+        '<td class="num" data-label="المبلغ">' + money(m.amount) + '</td>' +
+        '<td data-label="الفرع">' + esc(m.branch || '—') + '</td>' +
+        '<td data-label="ملاحظة">' + esc(m.note || '—') + '</td>' +
+        '<td>' + (can('transactions', 'edit') ? '<button class="btn sm" data-act="tx-edit" data-tx="' + esc(t.id) + '">تعديل</button>' : '') + '</td>' +
+        '</tr>';
+    }).join('');
+
+    return '<div class="page-head">' +
+        '<div><h1>الحركات</h1><div class="sub">سلف · مكافآت · إضافي · جزاء · دفعات مرتب — شهر ' + esc(state.txMonth) + '</div></div>' +
+        '<div class="toolbar">' + (can('transactions', 'edit') ? '<button class="btn primary" data-act="tx-new">+ حركة جديدة</button>' : '') + '</div>' +
+      '</div>' +
+      '<div class="card"><div class="filters">' +
+        '<input type="month" data-act="tx-month" value="' + esc(state.txMonth) + '">' +
+        '<div class="chips">' +
+          '<button class="chip' + (state.txType ? '' : ' on') + '" data-act="tx-type" data-t="">الكل</button>' +
+          TX_KEYS.map(function (k) {
+            return '<button class="chip' + (state.txType === k ? ' on' : '') + '" data-act="tx-type" data-t="' + k + '">' + TX_AR[k] + '</button>';
+          }).join('') +
+        '</div>' +
+      '</div></div>' +
+      '<div class="card mt">' +
+        '<div class="card-head"><h2>حركات الشهر</h2><span class="count">' + list.length + ' حركة · إجمالي ' + money(total) + '</span></div>' +
+        (state.tx === null
+          ? '<div class="empty">بيحمّل…</div>'
+          : (list.length
+            ? '<div class="table-wrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>النوع</th><th>المبلغ</th><th>الفرع</th><th>ملاحظة</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
+            : '<div class="empty"><b>مفيش حركات في الشهر ده</b>اضغط «+ حركة جديدة» تسجل سلفة أو مكافأة</div>')) +
+      '</div>';
+  }
+
+  function txSheet(id) {
+    var row = id ? (state.tx || []).filter(function (t) { return t.id === id; })[0] : null;
+    var m = (row && row.tx) || {};
+    var isNew = !id;
+    var emps = (state.employees || []).slice().sort(function (a, b) { return String((a.emp || {}).name || '').localeCompare(String((b.emp || {}).name || ''), 'ar'); });
+    var body =
+      '<div class="form-grid">' +
+        '<label class="fld wide"><span>الموظف</span><select id="txEmp">' +
+          emps.map(function (e) {
+            return '<option value="' + esc(e.id) + '"' + (m.employeeId === e.id ? ' selected' : '') + '>' + esc(e.name || '') + (e.branch ? ' — ' + esc(e.branch) : '') + '</option>';
+          }).join('') +
+        '</select></label>' +
+        '<label class="fld"><span>النوع</span><select id="txT">' +
+          TX_KEYS.map(function (k) { return '<option value="' + k + '"' + (m.type === k ? ' selected' : '') + '>' + TX_AR[k] + '</option>'; }).join('') +
+        '</select></label>' +
+        '<label class="fld"><span>المبلغ</span><input id="txAmt" type="number" step="0.01" inputmode="decimal" value="' + esc(m.amount != null ? m.amount : '') + '"></label>' +
+        '<label class="fld"><span>التاريخ</span><input id="txDate" type="date" value="' + esc(String(m.date || todayISO()).slice(0, 10)) + '"></label>' +
+        '<label class="fld"><span>الفرع</span><select id="txBr">' + branchOpts(m.branch || '', '— بدون فرع —') + '</select></label>' +
+        '<label class="fld wide"><span>ملاحظة</span><input id="txNote" value="' + esc(m.note || '') + '"></label>' +
+      '</div>';
+    var foot = '<button class="btn primary" data-act="tx-save">حفظ</button>' +
+      '<button class="btn" data-close="1">إلغاء</button>' +
+      (isNew ? '' : '<button class="btn danger" data-act="tx-del" data-tx="' + esc(id) + '">حذف</button>');
+    sheetOpen(isNew ? 'حركة جديدة' : 'تعديل حركة', body, foot);
+    state.txForm = { id: id || '' };
   }
 
   function saveTx() {
-    var f = state.txForm;
-    if (!f) return;
+    var id = (state.txForm || {}).id || '';
     var body = {
-      id: f.id || '',
+      id: id || '',
       employeeId: $('txEmp').value,
       type: $('txT').value,
       amount: $('txAmt').value,
@@ -853,28 +789,62 @@
     };
     if (!body.amount || Number(body.amount) <= 0) { setMsg('اكتب مبلغ أكبر من صفر', true); return; }
     if (!body.date) { setMsg('اختار التاريخ', true); return; }
-    $('txSave').disabled = true;
+    var btn = document.querySelector('[data-act="tx-save"]');
+    if (btn) btn.disabled = true;
     setMsg('بيحفظ…');
     rpc('owner_transaction_save', { p_session: state.token, p_tx: body })
-      .then(function () { state.txForm = null; state.msg = 'اتحفظت'; return loadTx(); })
-      .catch(function (e) { $('txSave').disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
+      .then(function () { state.txForm = null; $('sheetRoot').innerHTML = ''; state.msg = 'اتحفظت'; return loadTx(); })
+      .catch(function (e) { if (btn) btn.disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
   }
 
-  function delTx() {
-    var f = state.txForm;
-    if (!f || !f.id) return;
+  function delTx(id) {
+    if (!id) return;
     if (!window.confirm('تحذف الحركة دي؟')) return;
     setMsg('بيحذف…');
-    rpc('owner_transaction_delete', { p_session: state.token, p_id: f.id })
-      .then(function () { state.txForm = null; state.msg = 'اتمسحت'; return loadTx(); })
+    rpc('owner_transaction_delete', { p_session: state.token, p_id: id })
+      .then(function () { state.txForm = null; $('sheetRoot').innerHTML = ''; state.msg = 'اتمسحت'; return loadTx(); })
       .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
   }
 
-  function saveAtt() {
-    var f = state.attForm;
-    if (!f) return;
+  /* ================= حضور يدوي (فورم) ================= */
+  function attSheet(id) {
+    var row = id ? (state.att || []).filter(function (r) { return r.id === id; })[0] : null;
+    var m = (row && row.att) || {};
+    var isNew = !id;
+    var emps = peopleList();
+    if (!emps.length) {
+      sheetOpen('تسجيل حضور', '<div class="empty"><b>مفيش موظفين متاحين</b>محتاج صلاحية «الموظفين» عشان تختار موظف من القايمة.</div>', '<button class="btn" data-close="1">إغلاق</button>');
+      return;
+    }
+    var body =
+      '<div class="form-grid">' +
+        '<label class="fld wide"><span>الموظف</span><select id="atEmp">' +
+          emps.map(function (e) {
+            var em = e.emp || {};
+            return '<option value="' + esc(e.id) + '"' + (m.employeeId === e.id ? ' selected' : '') + '>' + esc(em.name || '') + (em.branch ? ' — ' + esc(em.branch) : '') + '</option>';
+          }).join('') +
+        '</select></label>' +
+        '<label class="fld"><span>التاريخ</span><input id="atDate" type="date" value="' + esc(String(m.date || state.attDate || todayISO()).slice(0, 10)) + '"></label>' +
+        '<label class="fld"><span>الحالة</span><select id="atStatus">' +
+          ATT_KEYS.map(function (k) { return '<option value="' + k + '"' + (m.status === k ? ' selected' : '') + '>' + ATT_AR[k] + '</option>'; }).join('') +
+        '</select></label>' +
+        '<label class="fld"><span>وقت الحضور</span><input id="atArr" type="time" value="' + esc(m.arrival || '') + '"></label>' +
+        '<label class="fld"><span>الفرع</span><select id="atBr2">' + branchOpts(m.branch || '', '— بدون فرع —') + '</select></label>' +
+        '<label class="fld wide"><span>ملاحظة</span><input id="atNote" value="' + esc(m.note || '') + '"></label>' +
+      '</div>';
+    var foot = '<button class="btn primary" data-act="att-save">حفظ</button>' +
+      '<button class="btn" data-close="1">إلغاء</button>' +
+      (isNew ? '' : '<button class="btn danger" data-act="att-del" data-id="' + esc(id) + '">حذف</button>');
+    sheetOpen(isNew ? 'تسجيل حضور' : 'تعديل حضور', body, foot);
+    state.attForm = { id: id || '' };
+  }
+
+  function saveAttManual() {
+    var id = (state.attForm || {}).id || '';
+    var row = id ? (state.att || []).filter(function (r) { return r.id === id; })[0] : null;
+    var m = (row && row.att) || {};
     var body = {
-      id: f.id || '',
+      id: id || '',
       employeeId: $('atEmp').value,
       date: $('atDate').value,
       status: $('atStatus').value,
@@ -882,25 +852,104 @@
       branch: $('atBr2').value,
       note: ($('atNote').value || '').trim(),
       share: 100,
-      shift: f.shift || '',
-      customStart: f.customStart || ''
+      shift: m.shift || '',
+      customStart: m.customStart || ''
     };
     if (!body.date) { setMsg('اختار التاريخ', true); return; }
-    $('atSave').disabled = true;
+    var btn = document.querySelector('[data-act="att-save"]');
+    if (btn) btn.disabled = true;
     setMsg('بيحفظ…');
     rpc('owner_attendance_save', { p_session: state.token, p_att: body })
-      .then(function () { state.attForm = null; state.msg = 'اتحفظ'; return loadAtt(); })
-      .catch(function (e) { $('atSave').disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
+      .then(function () {
+        state.attForm = null; $('sheetRoot').innerHTML = ''; state.msg = 'اتحفظ';
+        if (state.attDate !== body.date) state.attDate = body.date;
+        return loadAtt(true);
+      })
+      .catch(function (e) { if (btn) btn.disabled = false; handleErr(e, 'مش قادر أحفظ — جرب تاني'); });
   }
 
-  function delAtt() {
-    var f = state.attForm;
-    if (!f || !f.id) return;
-    if (!window.confirm('تحذف سجل الحضور ده؟')) return;
-    setMsg('بيحذف…');
-    rpc('owner_attendance_delete', { p_session: state.token, p_id: f.id })
-      .then(function () { state.attForm = null; state.msg = 'اتمسح'; return loadAtt(); })
-      .catch(function (e) { handleErr(e, 'مش قادر أحذف — جرب تاني'); });
+  /* ================= التقارير (عرض فقط) ================= */
+  function renderReport(key) {
+    var p = state.payload || {};
+    var reports = p.reports || [];
+    var rep = reports.filter(function (r) { return r.key === key; })[0];
+    if (!rep) {
+      return '<div class="page-head"><div><h1>' + esc(reportTitle(key)) + '</h1></div></div>' +
+        '<div class="card empty"><b>التقرير مش متاح</b>مفيش بيانات للتقرير ده — يمكن البرنامج على الكمبيوتر لسه ما رفعش، أو الحساب مش مسموح له.</div>';
+    }
+    var blocks = (rep.branches || []).map(function (blk) {
+      var cols = blk.columns || [];
+      var head = '<tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr>';
+      var bodyRows = (blk.rows || []).map(function (row) {
+        return '<tr>' + row.map(function (cell, i) {
+          return '<td data-label="' + esc(cols[i] || '') + '"' + (i === 0 ? ' class="name"' : ' class="num"') + '>' + esc(cell == null ? '' : cell) + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      var totals = (blk.totals && blk.totals.length)
+        ? '<tr class="total">' + blk.totals.map(function (cell, i) {
+            return '<td data-label="' + esc(cols[i] || '') + '">' + esc(cell == null ? '' : cell) + '</td>';
+          }).join('') + '</tr>'
+        : '';
+      return '<div class="card mt">' +
+        '<div class="card-head"><h2>' + esc(blk.branch || 'الإجمالي') + '</h2><span class="count">' + (blk.rows || []).length + ' سطر</span></div>' +
+        ((blk.rows || []).length
+          ? '<div class="table-wrap cards"><table><thead>' + head + '</thead><tbody>' + bodyRows + totals + '</tbody></table></div>'
+          : '<div class="empty">مفيش سطور في الفرع ده</div>') +
+        '</div>';
+    }).join('');
+
+    return '<div class="page-head">' +
+        '<div><h1>' + esc(rep.title || reportTitle(key)) + '</h1>' +
+          '<div class="sub">عرض فقط — التعديل من تابات الموظفين / الحضور / الحركات أو من البرنامج.</div></div>' +
+      '</div>' +
+      (blocks || '<div class="card empty"><b>مفيش صفوف</b>مفيش بيانات في التقرير ده الشهر ده</div>');
+  }
+  function reportTitle(key) {
+    var m = { payroll: 'كشف المرتبات', receipts: 'كشف الاستلام', batches: 'الدفعات' };
+    return m[key] || key;
+  }
+
+  /* ================= الإعدادات (نسخ احتياطية + الحساب) ================= */
+  function renderSettings() {
+    var bk = state.backups;
+    var rowsHtml = (bk || []).map(function (b) {
+      return '<tr>' +
+        '<td data-label="التاريخ">' + esc(fmtWhen(b.created_at)) + '</td>' +
+        '<td data-label="الوصف">' + esc(b.label || '—') + '</td>' +
+        '<td class="num" data-label="الموظفين">' + (b.employees == null ? '—' : b.employees) + '</td>' +
+        '<td class="num" data-label="الإصدار">' + (b.revision == null ? '—' : b.revision) + '</td>' +
+        '<td>' + (can('backups', 'edit')
+          ? '<button class="btn sm" data-act="bk-restore" data-id="' + esc(b.id) + '">رجّع النسخة دي</button>'
+          : '') + '</td>' +
+        '</tr>';
+    }).join('');
+
+    var me = state.me || {};
+    var myPerms = TABS.filter(function (t) { return can(t[0], 'view'); }).map(function (t) {
+      var l = lvl(t[0]);
+      return t[1] + ' — ' + (LVL_AR[Object.keys(LVL).filter(function (k) { return LVL[k] === l; })[0]] || 'عرض بس');
+    });
+
+    return '<div class="page-head">' +
+        '<div><h1>الإعدادات</h1><div class="sub">النسخ الاحتياطية وحسابك</div></div>' +
+        '<div class="toolbar">' + (can('backups', 'edit') ? '<button class="btn primary" data-act="bk-new">+ نسخة دلوقتي</button>' : '') + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-head"><h2>النسخ الاحتياطية</h2><span class="count">' + (bk ? bk.length : 0) + ' نسخة</span></div>' +
+        (bk === null
+          ? '<div class="empty">بيحمّل…</div>'
+          : (bk.length
+            ? '<div class="table-wrap cards"><table><thead><tr><th>التاريخ</th><th>الوصف</th><th>الموظفين</th><th>الإصدار</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
+            : '<div class="empty"><b>مفيش نسخ لسه</b>اعمل نسخة قبل أي تعديل كبير</div>')) +
+      '</div>' +
+      '<div class="card mt">' +
+        '<div class="card-head"><h2>حسابك</h2></div>' +
+        '<div class="card-pad">' +
+          '<div class="tiny muted">المستخدم</div><div style="font-weight:700;margin-bottom:8px">' + esc(me.username || '—') + ' · ' + esc(ROLE_AR[me.role] || me.role || '') + '</div>' +
+          '<div class="tiny muted">الفروع المسموحة</div><div style="margin-bottom:8px">' + esc((state.branches || []).length ? state.branches.join('، ') : 'كل الفروع') + '</div>' +
+          '<div class="tiny muted">صلاحياتك</div><div class="tiny">' + esc(myPerms.join(' · ') || '—') + '</div>' +
+        '</div>' +
+      '</div>';
   }
 
   function doBackup() {
@@ -911,64 +960,229 @@
   }
 
   function doRestore(id) {
+    if (!id) return;
     if (!window.confirm('ترجّع البيانات لنسخة #' + id + '؟ اللي موجود دلوقتي بيتحفظ كنسخة قبله.')) return;
     setMsg('بيرجّع…');
     rpc('owner_restore', { p_session: state.token, p_backup_id: Number(id) })
-      .then(function () { state.msg = 'رجعت النسخة'; return load(); })
+      .then(function () { state.msg = 'رجعت النسخة'; state.att = null; state.tx = null; return load(); })
       .catch(function (e) { handleErr(e, 'مش قادر أرجّع — جرب تاني'); });
   }
 
-  var pollTimer = null;
-  function startPoll() {
-    if (pollTimer) clearInterval(pollTimer);
-    rpc('manager_revision', { p_token: state.token }).then(function (rev) { state.rev = String(rev); }).catch(function () {});
-    pollTimer = setInterval(function () {
-      if (!state.token) return;
-      rpc('manager_revision', { p_token: state.token }).then(function (rev) {
-        if (String(rev) !== String(state.rev)) {
-          state.rev = String(rev);
-          load();
-        }
-      }).catch(function (e) {
-        var c = String(e && e.code || '');
-        if (c.indexOf('bad_session') >= 0) {
-          sessionStorage.removeItem(TOKEN_KEY);
-          state.token = null;
-          showLogin('الجلسة انتهت، ادخل تاني.');
-        }
-      });
-    }, 20000);
+  /* ================= اليوزرات ================= */
+  function rolePerms(role) {
+    if (role === 'owner') {
+      return { employees: 'delete', attendance: 'delete', transactions: 'delete', payroll: 'view', receipts: 'delete', batches: 'delete', settings: 'delete', managers: 'delete' };
+    }
+    if (role === 'entry') return { attendance: 'edit' };
+    return { employees: 'view', attendance: 'view', transactions: 'view', payroll: 'view', receipts: 'view', batches: 'view', settings: 'view', managers: 'view' };
+  }
+  function permKey(tab) { return TAB_PERM[tab] || tab; }
+
+  function renderUsers() {
+    if (!can('managers', 'view')) {
+      return '<div class="page-head"><div><h1>اليوزرات</h1></div></div>' +
+        '<div class="card empty"><b>مفيش صلاحية</b>كلم المالك يفعّل تاب اليوزرات لحسابك.</div>';
+    }
+    var rows = state.rows;
+    var rowsHtml = (rows || []).map(function (r) {
+      var nb = (r.branches || []).length ? r.branches.join('، ') : 'كل الفروع';
+      var pm = r.perms || {};
+      var canEdit = TABS.filter(function (t) { return pm[permKey(t[0])] === 'edit' || pm[permKey(t[0])] === 'delete'; }).map(function (t) { return t[1]; });
+      return '<tr>' +
+        '<td class="name" data-label="المستخدم">' + esc(r.username) +
+          (r.has_password ? '' : '<div class="tiny muted">من غير باسورد</div>') + '</td>' +
+        '<td data-label="الاسم">' + esc(r.display_name || '—') + '</td>' +
+        '<td data-label="الدور">' + esc(ROLE_AR[r.role] || r.role || '') + '</td>' +
+        '<td data-label="الفروع">' + esc(nb) + '</td>' +
+        '<td data-label="يقدر يعدل">' + esc(canEdit.length ? canEdit.join('، ') : 'عرض فقط') + '</td>' +
+        '<td data-label="الحالة">' + (r.active ? '<span class="tag ok">شغّال</span>' : '<span class="tag bad">موقوف</span>') + '</td>' +
+        '<td data-label="آخر دخول">' + (r.last_login_at ? esc(new Date(r.last_login_at).toLocaleDateString('ar-EG')) : '—') + '</td>' +
+        '<td>' + (can('managers', 'edit') ? '<button class="btn sm" data-act="user-edit" data-u="' + esc(r.username) + '">تعديل</button>' : '') + '</td>' +
+        '</tr>';
+    }).join('');
+
+    return '<div class="page-head">' +
+        '<div><h1>اليوزرات</h1><div class="sub">' + (rows ? rows.length : 0) + ' يوزر — كل واحد بتشوف إيه وتعدل إيه</div></div>' +
+        '<div class="toolbar">' + (can('managers', 'edit') ? '<button class="btn primary" data-act="user-new">+ يوزر جديد</button>' : '') + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        (state.rows === null
+          ? '<div class="empty">بيحمّل…</div>'
+          : (rows.length
+            ? '<div class="table-wrap cards"><table><thead><tr><th>المستخدم</th><th>الاسم</th><th>الدور</th><th>الفروع</th><th>يقدر يعدل</th><th>الحالة</th><th>آخر دخول</th><th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>'
+            : '<div class="empty"><b>مفيش يوزرات</b>اضغط «+ يوزر جديد»</div>')) +
+      '</div>';
   }
 
-  $('login-form').addEventListener('submit', function (ev) {
-    ev.preventDefault();
-    var btn = $('login-btn');
-    btn.disabled = true;
-    $('login-msg').textContent = '';
-    rpc('manager_login', { p_username: $('username').value.trim(), p_password: $('password').value })
-      .then(function (res) {
-        state.token = res.token;
-        sessionStorage.setItem(TOKEN_KEY, res.token);
-        showMain();
-        startPoll();
-        return load();
-      })
-      .catch(function (e) {
-        var c = String(e && e.code || '');
-        if (c.indexOf('bad_login') >= 0) $('login-msg').textContent = 'اسم المستخدم أو كلمة السر غلط.';
-        else if (c.indexOf('too_many_attempts') >= 0) $('login-msg').textContent = 'محاولات كتير — جرب بعد ربع ساعة.';
-        else $('login-msg').textContent = 'مش قادر أدخل دلوقتي. جرب تاني.';
-      })
-      .then(function () { btn.disabled = false; });
-  });
+  function userSheet(username) {
+    var row = username ? (state.rows || []).filter(function (r) { return r.username === username; })[0] : null;
+    var isNew = !row;
+    var u = row || { username: '', display_name: '', role: 'viewer', branches: [], perms: rolePerms('viewer'), active: true };
+    var pm = u.perms || rolePerms(u.role || 'viewer');
+    var body =
+      '<div class="form-grid">' +
+        '<label class="fld"><span>اسم المستخدم</span><input id="oU" autocapitalize="none" spellcheck="false" value="' + esc(u.username) + '"' + (isNew ? '' : ' readonly') + '></label>' +
+        '<label class="fld"><span>الاسم الظاهر</span><input id="oD" value="' + esc(u.display_name || '') + '"></label>' +
+        '<label class="fld"><span>كلمة السر' + (isNew ? '' : ' (سيبها فاضية لو مش هتغيرها)') + '</span><input id="oP" type="text" autocomplete="new-password" value=""></label>' +
+        '<label class="fld"><span>الدور</span><select id="oR">' +
+          ['viewer', 'entry', 'owner'].map(function (k) { return '<option value="' + k + '"' + (u.role === k ? ' selected' : '') + '>' + ROLE_AR[k] + '</option>'; }).join('') +
+        '</select></label>' +
+        '<label class="check wide"><input type="checkbox" id="oA"' + (u.active === false ? '' : ' checked') + '> مفعّل (يقدر يدخل)</label>' +
+      '</div>' +
+      '<div class="fld"><span>الفروع المسموحة — من غير اختيار = كل الفروع</span><div class="chips">' +
+        (state.branches || []).map(function (b) {
+          var on = (u.branches || []).indexOf(b) >= 0;
+          return '<label class="chip' + (on ? ' on' : '') + '"><input type="checkbox" class="oB" value="' + esc(b) + '"' + (on ? ' checked' : '') + '>' + esc(b) + '</label>';
+        }).join('') +
+      '</div></div>' +
+      '<div class="fld"><span>صلاحيات التابات</span><div class="perm-grid">' +
+        TABS.map(function (t) {
+          var cur = pm[permKey(t[0])] || 'none';
+          return '<div class="perm-row"><span>' + esc(t[1]) + '</span><select class="permSel" data-tabkey="' + esc(permKey(t[0])) + '">' +
+            Object.keys(LVL_AR).map(function (k) {
+              return '<option value="' + k + '"' + (cur === k ? ' selected' : '') + '>' + LVL_AR[k] + '</option>';
+            }).join('') + '</select></div>';
+        }).join('') +
+      '</div></div>';
+    var foot = '<button class="btn primary" data-act="user-save">حفظ</button>' +
+      '<button class="btn" data-close="1">إلغاء</button>' +
+      (isNew ? '' : '<button class="btn danger" data-act="user-del" data-u="' + esc(u.username) + '">حذف</button>');
+    sheetOpen(isNew ? 'يوزر جديد' : 'تعديل: ' + u.username, body, foot);
+    state.form = { username: u.username || '' };
+  }
 
-  $('refresh').addEventListener('click', function () { state.msg = ''; load(); });
-  $('logout').addEventListener('click', function () {
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem('maratbaty.token');
-    state.token = null; state.rows = null; state.form = null; state.employees = null; state.backups = null;
-    showLogin('');
-  });
+  function collectPerms() {
+    var out = {};
+    document.querySelectorAll('.permSel').forEach(function (sel) { out[sel.getAttribute('data-tabkey')] = sel.value; });
+    return out;
+  }
+  function pick(sel) {
+    return Array.prototype.map.call(document.querySelectorAll(sel + ':checked'), function (i) { return i.value; });
+  }
+
+  function saveUser() {
+    var f = state.form || {};
+    var u = (f.username || ($('oU').value || '')).trim().toLowerCase();
+    if (!u) { setMsg('اكتب اسم المستخدم', true); return; }
+    var btn = document.querySelector('[data-act="user-save"]');
+    if (btn) btn.disabled = true;
+    setMsg('بيحفظ…');
+    rpc('owner_manager_upsert', {
+      p_session: state.token, p_username: u,
+      p_password: $('oP').value || null,
+      p_display_name: ($('oD').value || '').trim(),
+      p_branches: pick('.oB'), p_reports: [],
+      p_active: $('oA').checked, p_role: $('oR').value,
+      p_perms: collectPerms()
+    }).then(function () { state.form = null; $('sheetRoot').innerHTML = ''; state.msg = ''; return load(); })
+      .catch(function (e) {
+        if (btn) btn.disabled = false;
+        var c = String(e.code || '');
+        if (c.indexOf('password_required') >= 0) { setMsg('لازم تحط كلمة سر لليوزر الجديد', true); return; }
+        if (c.indexOf('bad_username') >= 0) { setMsg('اسم المستخدم: 3 حروف على الأقل، حروف إنجليزي صغيرة وأرقام و . _ -', true); return; }
+        handleErr(e, 'مش قادر أحفظ — جرب تاني');
+      });
+  }
+
+  function delUser(username) {
+    if (!username) return;
+    if (!window.confirm('تحذف اليوزر "' + username + '"؟ مش هيقدر يدخل تاني.')) return;
+    setMsg('بيحذف…');
+    rpc('owner_manager_delete', { p_session: state.token, p_username: username })
+      .then(function () { state.form = null; $('sheetRoot').innerHTML = ''; state.msg = ''; return load(); })
+      .catch(function (e) {
+        var c = String(e.code || '');
+        if (c.indexOf('cannot_delete_self') >= 0) { setMsg('مش تقدر تحذف حسابك أنت', true); return; }
+        handleErr(e, 'مش قادر أحذف — جرب تاني');
+      });
+  }
+
+  /* ================= الأحداث ================= */
+  function bind() {
+    document.addEventListener('click', function (ev) {
+      var el = ev.target.closest ? ev.target.closest('[data-act]') : null;
+      if (!el) return;
+      var act = el.getAttribute('data-act');
+      var d = function (k) { return el.getAttribute(k); };
+
+      if (act === 'tab') {
+        state.tab = d('data-tab'); state.msg = ''; setMsg('');
+        if (state.tab === 'attendance' && state.att === null) { render(); loadAtt(); return; }
+        if (state.tab === 'transactions' && state.tx === null) { render(); loadTx(); return; }
+        render(); return;
+      }
+      if (act === 'emp-new') { empSheet(null); return; }
+      if (act === 'emp-edit') { empSheet(d('data-emp')); return; }
+      if (act === 'emp-save') { saveEmp(); return; }
+      if (act === 'emp-del') { delEmp(d('data-emp')); return; }
+
+      if (act === 'att-status') { saveAttStatus(d('data-emp'), d('data-s')); return; }
+      if (act === 'att-new') { attSheet(null); return; }
+      if (act === 'att-del') { delAtt(d('data-id')); return; }
+      if (act === 'att-save') { saveAttManual(); return; }
+      if (act === 'att-branch') { state.attBranch = d('data-b') || ''; render(); return; }
+
+      if (act === 'tx-new') { txSheet(null); return; }
+      if (act === 'tx-edit') { txSheet(d('data-tx')); return; }
+      if (act === 'tx-save') { saveTx(); return; }
+      if (act === 'tx-del') { delTx(d('data-tx')); return; }
+      if (act === 'tx-type') { state.txType = d('data-t') || ''; render(); return; }
+
+      if (act === 'bk-new') { doBackup(); return; }
+      if (act === 'bk-restore') { doRestore(d('data-id')); return; }
+
+      if (act === 'user-new') { userSheet(null); return; }
+      if (act === 'user-edit') { userSheet(d('data-u')); return; }
+      if (act === 'user-save') { saveUser(); return; }
+      if (act === 'user-del') { delUser(d('data-u')); return; }
+    });
+
+    document.addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (!t || !t.getAttribute) return;
+      var act = t.getAttribute('data-act');
+      if (act === 'emp-branch') { state.empBranch = t.value; render(); return; }
+      if (act === 'emp-show') { state.empShow = t.value; render(); return; }
+      if (act === 'att-date') { state.attDate = t.value || todayISO(); state.att = null; render(); loadAtt(); return; }
+      if (act === 'att-row-branch') { saveAttField(t.getAttribute('data-id'), { branch: t.value }); return; }
+      if (act === 'att-time') { saveAttField(t.getAttribute('data-id'), { arrival: t.value }); return; }
+      if (act === 'tx-month') { state.txMonth = t.value || thisMonth(); loadTx(); return; }
+      if (t.id === 'oR') {
+        var preset = rolePerms(t.value);
+        document.querySelectorAll('.permSel').forEach(function (sel) {
+          var k = sel.getAttribute('data-tabkey');
+          sel.value = preset[k] || 'none';
+        });
+        return;
+      }
+      if (t.classList && t.classList.contains('oB')) {
+        var lab = t.closest('.chip');
+        if (lab) lab.classList.toggle('on', t.checked);
+        return;
+      }
+    });
+
+    document.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (!t || !t.getAttribute) return;
+      var act = t.getAttribute('data-act');
+      if (act !== 'emp-q' && act !== 'att-q') return;
+      if (act === 'emp-q') state.empQuery = t.value;
+      if (act === 'att-q') state.attQuery = t.value;
+      var v = t.value;
+      render();
+      var q = document.querySelector('[data-act="' + act + '"]');
+      if (q) { q.focus(); q.value = v; try { q.setSelectionRange(v.length, v.length); } catch (e) {} }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && document.querySelector('.sheet-overlay')) closeSheet();
+    });
+  }
+
+  /* ================= التشغيل ================= */
+  bind();
+  initLogin();
 
   var saved = sessionStorage.getItem(TOKEN_KEY) || sessionStorage.getItem('maratbaty.token');
   if (saved) {
