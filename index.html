@@ -2,41 +2,57 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>مرتباتي — تقارير</title>
-<link rel="stylesheet" href="styles.css?v=52">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>مرتباتي — التقارير</title>
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<link rel="stylesheet" href="owner.css?v=63">
 </head>
 <body>
-<div id="app">
-  <section id="login" class="card login">
-    <h1>مرتباتي</h1>
-    <p class="muted">دخول المديرين — عرض فقط</p>
-    <form id="login-form" autocomplete="on">
-      <label>اسم المستخدم<input id="username" name="username" autocapitalize="none" autocomplete="username" required></label>
-      <label>كلمة السر<input id="password" name="password" type="password" autocomplete="current-password" required></label>
-      <button type="submit" id="login-btn">دخول</button>
-      <p id="login-msg" class="err" role="alert"></p>
-    </form>
-  </section>
 
-  <section id="main" hidden>
-    <header class="topbar">
-      <div>
-        <strong id="company">مرتباتي</strong>
-        <span id="who" class="muted"></span>
+<section id="login" class="login-wrap">
+  <form id="login-form" class="login-card" novalidate>
+    <div class="mark">م</div>
+    <h1>مرتباتي — التقارير</h1>
+    <p class="sub">دخول المديرين — عرض فقط، ومن غير أي تعديل.</p>
+    <label class="fld"><span>اسم المستخدم</span>
+      <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label class="fld"><span>كلمة السر</span>
+      <input id="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p id="login-msg" class="login-msg" role="alert"></p>
+    <button id="login-btn" class="btn primary block" type="submit">دخول</button>
+  </form>
+</section>
+
+<div id="main" hidden>
+  <header class="topbar">
+    <div class="top-row">
+      <div class="brand"><span class="mark">م</span><span id="company">مرتباتي</span><span class="tag">تقارير</span></div>
+      <div class="top-actions">
+        <span id="who"></span>
+        <button id="refresh" class="btn icon" title="تحديث" aria-label="تحديث">↻</button>
+        <button id="logout" class="btn icon" title="خروج" aria-label="خروج">⎋</button>
       </div>
-      <div class="actions">
-        <span id="stamp" class="muted"></span>
-        <button id="refresh" class="ghost" title="تحديث">تحديث</button>
-        <button id="logout" class="ghost">خروج</button>
-      </div>
-    </header>
-    <nav id="tabs" class="tabs"></nav>
-    <main id="report" class="report"></main>
-    <p id="empty" class="muted center" hidden>مفيش تقارير متاحة ليك.</p>
-  </section>
+    </div>
+    <nav id="tabs" class="tabs" aria-label="التقارير"></nav>
+  </header>
+  <main class="wrap">
+    <div class="page-head">
+      <div><h1 id="repTitle">التقارير</h1><div class="sub" id="stamp"></div></div>
+    </div>
+    <div id="empty" class="card empty" hidden>
+      <b>مفيش تقارير متاحة ليك</b>
+      كلم المالك يحدد لك التقارير اللي تشوفها.
+    </div>
+    <div id="report"></div>
+  </main>
 </div>
-<script src="config.js"></script>
-<script src="app.js?v=52"></script>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="config.js?v=63"></script>
+<script src="app.js?v=63"></script>
 </body>
 </html>
