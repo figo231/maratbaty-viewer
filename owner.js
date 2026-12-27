@@ -12,6 +12,7 @@
     rows: null, backups: null, employees: null, payload: null,
     empQuery: '', empBranch: '', empShow: 'active',
     attDate: null, attBranch: '', attQuery: '', att: null, attLoading: false,
+    attMode: 'day', attFrom: '', attTo: '',
     txMonth: null, txType: '', tx: null, txLoading: false,
     form: null, empForm: null, txForm: null, attForm: null,
     msg: '', msgBad: false, busy: '', user: '', payloadLoading: false, payloadTries: 0
@@ -25,7 +26,7 @@
   /* نفس أسماء وتاب البرنامج على الكمبيوتر — اليوزرات في الآخر لأنها إعداد مالك */
   var TABS = [
     ['employees', 'الموظفين'],
-    ['attendance', 'حضور النهاردة'],
+    ['attendance', 'الحضور'],
     ['transactions', 'الحركات'],
     ['payroll', 'كشف المرتبات'],
     ['receipts', 'كشف الاستلام'],
@@ -199,8 +200,14 @@
   function loadAtt(silent) {
     if (!silent) { state.att = null; render(); }
     var d = state.attDate || todayISO();
-    var body = { p_session: state.token, p_from: d, p_to: d, p_branch: '' };
-    if (!(state.employees && state.employees.length)) {
+    var from = d, to = d;
+    if (state.attMode === 'range') {
+      from = state.attFrom || daysAgo(6);
+      to = state.attTo || todayISO();
+      if (from > to) { var t = from; from = to; to = t; }
+    }
+    var body = { p_session: state.token, p_from: from, p_to: to, p_branch: '' };
+    if (state.attMode !== 'range' && !(state.employees && state.employees.length)) {
       rpc('owner_attendance', { p_session: state.token, p_from: daysAgo(21), p_to: d, p_branch: '' })
         .then(function (rows) { state.attRecent = rows || []; render(); })
         .catch(function () {});
@@ -559,11 +566,60 @@
   }
 
   function renderAttendance() {
+    var mode = state.attMode || 'day';
     var date = state.attDate || todayISO();
-    var people = attPeople(date);
     var edit = can('attendance', 'edit');
     var del = can('attendance', 'delete');
+    var isToday = date === todayISO();
 
+    var modeChips = '<div class="chips">' +
+      '<button class="chip' + (mode === 'day' ? ' on' : '') + '" data-act="att-mode" data-m="day">يوم</button>' +
+      '<button class="chip' + (mode === 'range' ? ' on' : '') + '" data-act="att-mode" data-m="range">مدى تاريخ</button>' +
+      '</div>';
+
+    var pickers;
+    if (mode === 'day') {
+      pickers = '<input type="date" data-act="att-date" value="' + esc(date) + '" aria-label="التاريخ">' +
+        '<button class="btn' + (isToday ? ' primary' : '') + '" data-act="att-today">النهاردة</button>';
+    } else {
+      pickers = '<input type="date" data-act="att-from" value="' + esc(state.attFrom || daysAgo(6)) + '" aria-label="من">' +
+        '<span class="tiny muted">لـ</span>' +
+        '<input type="date" data-act="att-to" value="' + esc(state.attTo || todayISO()) + '" aria-label="إلى">' +
+        '<button class="btn" data-act="att-week">آخر ٧ أيام</button>' +
+        '<button class="btn" data-act="att-month">الشهر ده</button>';
+    }
+
+    var title = mode === 'day'
+      ? 'الحضور — ' + dayName(date) + ' ' + fmtDate(date)
+      : 'الحضور — من ' + fmtDate(state.attFrom || daysAgo(6)) + ' لـ ' + fmtDate(state.attTo || todayISO());
+
+    var sub = mode === 'day'
+      ? 'دوس على الحالة مرة واحدة وخلاص — بتتحفظ على طول.'
+      : 'عرض كل سجلات الحضور في المدى ده — والتعديل من زرار «تعديل» على السطر.';
+
+    var head = '<div class="page-head">' +
+        '<div><h1>' + esc(title) + '</h1><div class="sub">' + esc(sub) + '</div></div>' +
+        '<div class="toolbar">' + pickers + (edit ? '<button class="btn" data-act="att-new">+ تسجيل حضور يدوي</button>' : '') + '</div>' +
+      '</div>';
+
+    var filterCard = '<div class="card">' +
+        '<div class="filters" style="padding-bottom:4px">' + modeChips +
+          '<input type="search" data-act="att-q" placeholder="دور على موظف" value="' + esc(state.attQuery || '') + '">' +
+        '</div>' +
+        '<div class="filters" style="padding-top:0">' +
+          '<div class="chips">' +
+            '<button class="chip' + (state.attBranch ? '' : ' on') + '" data-act="att-branch" data-b="">كل الفروع</button>' +
+            (state.branches || []).map(function (b) {
+              return '<button class="chip' + (state.attBranch === b ? ' on' : '') + '" data-act="att-branch" data-b="' + esc(b) + '">' + esc(b) + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    if (mode === 'range') return head + filterCard + attRangeView(edit, del);
+
+    /* ---- يوم واحد: كارت لكل موظف بضغطة ---- */
+    var people = attPeople(date);
     var counts = { present: 0, absent: 0, leave: 0, exempt: 0, none: 0 };
     people.forEach(function (p) {
       var rows = attRowsFor(p.id, date);
@@ -573,8 +629,9 @@
 
     var groups = [];
     people.forEach(function (p) {
-      var g = groups.filter(function (x) { return x.branch === (p.branch || 'بدون فرع'); })[0];
-      if (!g) { g = { branch: p.branch || 'بدون فرع', list: [] }; groups.push(g); }
+      var key = p.branch || 'بدون فرع';
+      var g = groups.filter(function (x) { return x.branch === key; })[0];
+      if (!g) { g = { branch: key, list: [] }; groups.push(g); }
       g.list.push(p);
     });
 
@@ -592,39 +649,71 @@
         g.list.map(function (p) { return attCard(p, date, edit, del); }).join('');
     }).join('');
 
-    return '<div class="page-head">' +
-        '<div><h1>حضور ' + esc(dayName(date)) + ' ' + esc(fmtDate(date)) + '</h1>' +
-          '<div class="sub">دوس على الحالة مرة واحدة وخلاص — بتتحفظ على طول.</div></div>' +
-        '<div class="toolbar">' +
-          '<input type="date" data-act="att-date" value="' + esc(date) + '" style="border:1px solid var(--line);border-radius:11px;padding:10px 12px;background:#fff;min-height:42px">' +
-          (edit ? '<button class="btn" data-act="att-new">+ تسجيل حضور يدوي</button>' : '') +
-        '</div>' +
-      '</div>' +
-      '<div class="card">' +
-        '<div class="filters" style="padding-bottom:4px">' +
-          '<input type="search" data-act="att-q" placeholder="دور على موظف" value="' + esc(state.attQuery || '') + '">' +
-        '</div>' +
-        '<div class="filters" style="padding-top:0">' +
-          '<div class="chips">' +
-            '<button class="chip' + (state.attBranch ? '' : ' on') + '" data-act="att-branch" data-b="">كل الفروع</button>' +
-            (state.branches || []).map(function (b) {
-              return '<button class="chip' + (state.attBranch === b ? ' on' : '') + '" data-act="att-branch" data-b="' + esc(b) + '">' + esc(b) + '</button>';
-            }).join('') +
-          '</div>' +
-        '</div>' +
-        '<div class="att-sum">' +
-          '<div class="s-present">حاضر<b class="num">' + counts.present + '</b></div>' +
-          '<div class="s-absent">غياب<b class="num">' + counts.absent + '</b></div>' +
-          '<div class="s-leave">إجازة<b class="num">' + counts.leave + '</b></div>' +
-          '<div class="s-exempt">معفى<b class="num">' + counts.exempt + '</b></div>' +
-          '<div class="s-none">لسه<b class="num">' + counts.none + '</b></div>' +
-        '</div>' +
-      '</div>' +
+    var sum = '<div class="att-sum">' +
+      '<div class="s-present">حاضر<b class="num">' + counts.present + '</b></div>' +
+      '<div class="s-absent">غياب<b class="num">' + counts.absent + '</b></div>' +
+      '<div class="s-leave">إجازة<b class="num">' + counts.leave + '</b></div>' +
+      '<div class="s-exempt">معفى<b class="num">' + counts.exempt + '</b></div>' +
+      '<div class="s-none">لسه<b class="num">' + counts.none + '</b></div>' +
+    '</div>';
+
+    return head + filterCard.replace('</div></div>' , '</div>' + sum + '</div>') +
       (state.att === null
         ? '<div class="card empty mt">بيحمّل…</div>'
         : (people.length
           ? '<div class="att-list">' + cards + '</div>'
           : '<div class="card empty mt"><b>مفيش حد هنا</b>غيّر الفرع أو التاريخ، أو اتأكد إن الموظف متعيّن في اليوم ده</div>'));
+  }
+
+  /* ---- مدى تاريخ: كل السجلات ---- */
+  function attRangeView(edit, del) {
+    var q = (state.attQuery || '').trim();
+    var list = (state.att || []).filter(function (r) {
+      var m = r.att || {};
+      if (state.attBranch && m.branch !== state.attBranch) return false;
+      if (q && ((r.name || '') + ' ' + (m.branch || '')).indexOf(q) < 0) return false;
+      return true;
+    }).sort(function (a, b) {
+      var da = (a.att || {}).date || '', db = (b.att || {}).date || '';
+      if (da !== db) return db.localeCompare(da);
+      return String(a.name || '').localeCompare(String(b.name || ''), 'ar');
+    });
+
+    var counts = { present: 0, absent: 0, leave: 0, exempt: 0 };
+    list.forEach(function (r) {
+      var st = (r.att || {}).status || 'present';
+      counts[st] = (counts[st] || 0) + 1;
+    });
+    var sum = '<div class="att-sum">' +
+      '<div class="s-present">حاضر<b class="num">' + counts.present + '</b></div>' +
+      '<div class="s-absent">غياب<b class="num">' + counts.absent + '</b></div>' +
+      '<div class="s-leave">إجازة<b class="num">' + counts.leave + '</b></div>' +
+      '<div class="s-exempt">معفى<b class="num">' + counts.exempt + '</b></div>' +
+      '<div class="s-none">السجلات<b class="num">' + list.length + '</b></div>' +
+    '</div>';
+
+    var rows = list.map(function (r) {
+      var m = r.att || {};
+      return '<tr>' +
+        '<td class="num" data-label="التاريخ">' + esc(fmtDate(m.date)) + '</td>' +
+        '<td class="name" data-label="الموظف">' + esc(r.name || empName(m.employeeId)) + '</td>' +
+        '<td data-label="الفرع">' + esc(m.branch || '—') + '</td>' +
+        '<td data-label="الحالة">' + '<span class="tag ' + (m.status === 'present' ? 'ok' : (m.status === 'absent' ? 'bad' : 'mute')) + '">' + esc(ATT_AR[m.status] || m.status || '') + '</span></td>' +
+        '<td class="num" data-label="الحضور">' + esc(m.arrival || '—') + '</td>' +
+        '<td data-label="ملاحظة">' + esc(m.note || '—') + '</td>' +
+        '<td>' + (edit ? '<button class="btn sm" data-act="att-edit" data-id="' + esc(r.id) + '">تعديل</button>' : '') + '</td>' +
+        '</tr>';
+    }).join('');
+
+    return '<div class="card mt">' + sum + '</div>' +
+      '<div class="card mt">' +
+        '<div class="card-head"><h2>السجلات</h2><span class="count">' + list.length + ' سجل</span></div>' +
+        (state.att === null
+          ? '<div class="empty">بيحمّل…</div>'
+          : (list.length
+            ? '<div class="table-wrap cards"><table><thead><tr><th>التاريخ</th><th>الموظف</th><th>الفرع</th><th>الحالة</th><th>الحضور</th><th>ملاحظة</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : '<div class="empty"><b>مفيش سجلات في المدى ده</b>جرّب مدى أوسع أو غيّر الفرع</div>')) +
+      '</div>';
   }
 
   function attCard(p, date, edit, del) {
@@ -1128,6 +1217,23 @@
       if (act === 'att-del') { delAtt(d('data-id')); return; }
       if (act === 'att-save') { saveAttManual(); return; }
       if (act === 'att-branch') { state.attBranch = d('data-b') || ''; render(); return; }
+      if (act === 'att-mode') {
+        var m2 = d('data-m') || 'day';
+        if (m2 !== state.attMode) {
+          state.attMode = m2;
+          if (m2 === 'range') { state.attFrom = state.attFrom || daysAgo(6); state.attTo = state.attTo || todayISO(); }
+          state.att = null; render(); loadAtt();
+        }
+        return;
+      }
+      if (act === 'att-today') { state.attDate = todayISO(); state.att = null; render(); loadAtt(); return; }
+      if (act === 'att-week') { state.attFrom = daysAgo(6); state.attTo = todayISO(); state.att = null; render(); loadAtt(); return; }
+      if (act === 'att-month') {
+        var d0 = new Date();
+        state.attFrom = d0.getFullYear() + '-' + pad2(d0.getMonth() + 1) + '-01';
+        state.attTo = todayISO(); state.att = null; render(); loadAtt(); return;
+      }
+      if (act === 'att-edit') { attSheet(d('data-id')); return; }
 
       if (act === 'tx-new') { txSheet(null); return; }
       if (act === 'tx-edit') { txSheet(d('data-tx')); return; }
@@ -1151,6 +1257,8 @@
       if (act === 'emp-branch') { state.empBranch = t.value; render(); return; }
       if (act === 'emp-show') { state.empShow = t.value; render(); return; }
       if (act === 'att-date') { state.attDate = t.value || todayISO(); state.att = null; render(); loadAtt(); return; }
+      if (act === 'att-from') { state.attFrom = t.value; state.att = null; render(); loadAtt(); return; }
+      if (act === 'att-to') { state.attTo = t.value; state.att = null; render(); loadAtt(); return; }
       if (act === 'att-row-branch') { saveAttField(t.getAttribute('data-id'), { branch: t.value }); return; }
       if (act === 'att-time') { saveAttField(t.getAttribute('data-id'), { arrival: t.value }); return; }
       if (act === 'tx-month') { state.txMonth = t.value || thisMonth(); loadTx(); return; }
